@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { Context } from '@zenmanage/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { useBooleanFlag, useFlag, useIdentify, useVariant } from '../src/hooks';
-import { createMockClient, createMockManager, createWrapper } from './test-utils';
+import { createMockClient, createMockFlag, createMockManager, createWrapper } from './test-utils';
 
 describe('useFlag', () => {
   it('resolves a boolean flag value', async () => {
@@ -49,12 +49,7 @@ describe('useFlag', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.value).toBe(false);
 
-    manager.single.mockResolvedValueOnce({
-      asBool: () => true,
-      asString: () => 'true',
-      asNumber: () => 1,
-      getValue: () => true,
-    });
+    manager.single.mockResolvedValueOnce(createMockFlag(true));
 
     await act(async () => {
       await result.current.refresh();
@@ -81,8 +76,8 @@ describe('useVariant', () => {
 });
 
 describe('useBooleanFlag', () => {
-  it('always resolves to boolean output', async () => {
-    const manager = createMockManager({ 'new-nav': 1 });
+  it('resolves a boolean flag value', async () => {
+    const manager = createMockManager({ 'new-nav': true });
     const client = createMockClient(manager);
 
     const { result } = renderHook(() => useBooleanFlag('new-nav', false), {

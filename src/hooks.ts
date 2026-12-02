@@ -17,7 +17,8 @@ function toError(error: unknown): Error {
 
 function coerceValue<T extends FlagValue>(flag: Flag, defaultValue: T): WidenFlagValue<T> {
   if (typeof defaultValue === 'boolean') {
-    return flag.asBool() as WidenFlagValue<T>;
+    // Not asBool(): that is true for every non-boolean flag, so a mistyped flag would read as on.
+    return flag.isEnabled() as WidenFlagValue<T>;
   }
 
   if (typeof defaultValue === 'number') {
