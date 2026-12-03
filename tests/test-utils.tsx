@@ -1,15 +1,9 @@
 import type { PropsWithChildren } from 'react';
 import React from 'react';
+import { Flag, type FlagType } from '@zenmanage/sdk';
 import { FlagsProvider } from '../src/FlagsProvider';
 
 type FlagPrimitive = boolean | string | number;
-
-export interface MockFlag {
-  asBool: () => boolean;
-  asString: () => string;
-  asNumber: () => number;
-  getValue: () => FlagPrimitive;
-}
 
 export interface MockManager {
   withContext: ReturnType<typeof vi.fn>;
@@ -23,13 +17,11 @@ export interface MockClient {
   flags: ReturnType<typeof vi.fn>;
 }
 
-export function createMockFlag(value: FlagPrimitive): MockFlag {
-  return {
-    asBool: () => Boolean(value),
-    asString: () => String(value),
-    asNumber: () => Number(value),
-    getValue: () => value,
-  };
+/** A real SDK flag, so the accessors behave exactly as they do in an app. */
+export function createMockFlag(value: FlagPrimitive, key = 'mock-flag'): Flag {
+  const type = typeof value as FlagType;
+
+  return new Flag('1', type, key, key, { value: { value: { [type]: value } } }, []);
 }
 
 export function createMockManager(seed: Record<string, FlagPrimitive> = {}): MockManager {

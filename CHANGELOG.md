@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** requires `@zenmanage/sdk` 4. Upgrade it together with this package.
+- **Breaking:** the hooks no longer convert a flag value to another type. The type of the default value picks what is read:
+
+  | Default value | Flag it is read from    | Before                  | Now     |
+  | ------------- | ----------------------- | ----------------------- | ------- |
+  | boolean       | string or number        | `false` for `""` or `0` | `false` |
+  | boolean       | any other non-boolean   | `true`                  | `false` |
+  | string        | boolean, number or JSON | the value as text       | `""`    |
+  | number        | boolean                 | `1` or `0`              | `0`     |
+  | number        | string holding a number | the parsed number       | `0`     |
+
+  This applies to `useFlag`, `useBooleanFlag`, `useVariant`, `FlagGate` and `withFlag`. A boolean default is `true` only for a boolean flag set to `true`. A flag of another type reads as `false`, even when the default is `true`. A missing flag still returns your default. JSON defaults behave as before.
+
+  **Check this before upgrading.** `useBooleanFlag`, `FlagGate` and `withFlag` now treat a non-boolean flag as off, so `invert` renders for it. `useVariant` on a boolean flag returns `""`, not `"true"`. Read each flag with a default of the same type as the flag. If you call accessors on the returned `flag` yourself, they follow `@zenmanage/sdk` 4: `asBool()` is `true` for every string, number and JSON flag, including a number flag holding `0`, so use `flag.isEnabled()` for booleans.
+
 ## [1.1.0] - 2026-11-21
 
 ### Changed

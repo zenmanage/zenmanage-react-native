@@ -25,6 +25,8 @@ This package extends the same core runtime used by `@zenmanage/sdk` and mirrors 
 npm install @zenmanage/react-native @zenmanage/sdk react react-native
 ```
 
+This package requires `@zenmanage/sdk` 4.
+
 Optional persistent cache dependency (recommended):
 
 ```bash
@@ -120,6 +122,21 @@ const { variant } = useVariant('checkout-flow', 'control');
 ```tsx
 const { value } = useBooleanFlag('mobile-payments', false);
 ```
+
+### Flag types
+
+The type of the default value picks how a flag is read. Values are never converted from one type to another, so give each flag a default of the same type as the flag:
+
+| Default value | Reads          | Flag of another type |
+| ------------- | -------------- | -------------------- |
+| boolean       | a boolean flag | `false`              |
+| string        | a string flag  | `""`                 |
+| number        | a number flag  | `0`                  |
+| object, array | a JSON flag    | `{}`                 |
+
+A missing flag returns your default. A flag that exists with a different type does not: for example, `useBooleanFlag('retry-limit', true)` is `false` when `retry-limit` is a number flag, and `useVariant` on a boolean flag returns `""`. `FlagGate` and `withFlag` read boolean flags, so any other flag type counts as off (and renders when `invert` is set).
+
+The `flag` a hook returns is the SDK's own object. Its `asBool()` is `true` for every string, number and JSON flag, whatever its value, so use `flag.isEnabled()` to ask whether a boolean flag is on.
 
 ### JSON flags
 
