@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
   | number        | boolean                 | `1` or `0`              | `0`     |
   | number        | string holding a number | the parsed number       | `0`     |
 
-  This applies to `useFlag`, `useBooleanFlag`, `useVariant`, `FlagGate` and `withFlag`. A boolean default is `true` only for a boolean flag set to `true`. A flag of another type reads as `false`, even when the default is `true`. A missing flag still returns your default. JSON defaults behave as before.
+  This applies to `useFlag`, `useBooleanFlag`, `useVariant`, `FlagGate` and `withFlag`. A boolean default is `true` only for a boolean flag set to `true`. A flag of another type reads as `false`, even when the default is `true`. A missing flag still returns your default. Object defaults behave as before. An array default now always gives an array: a flag that holds no array reads as `[]`, where it used to give `{}` or the flag's JSON object.
 
   **Check this before upgrading.** `useBooleanFlag`, `FlagGate` and `withFlag` now treat a non-boolean flag as off, so `invert` renders for it. `useVariant` on a boolean flag returns `""`, not `"true"`. Read each flag with a default of the same type as the flag. If you call accessors on the returned `flag` yourself, they follow `@zenmanage/sdk` 4: `asBool()` is `true` for every string, number and JSON flag, including a number flag holding `0`, so use `flag.isEnabled()` for booleans.
 
