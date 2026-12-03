@@ -1,6 +1,6 @@
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { FlagData, FlagType, FlagValue } from '@zenmanage/sdk';
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FlagGate } from '../src/FlagGate';
 import { FlagsProvider } from '../src/FlagsProvider';
@@ -130,45 +130,62 @@ describe('string and number reads', () => {
   });
 });
 
+describe('json reads', () => {
+  it('returns the value of a json flag', async () => {
+    expect(await read('json-object', { theme: 'light' })).toEqual({ theme: 'dark' });
+  });
+
+  it.each(['bool-on', 'string-text', 'number-set'])('reads %s as an empty object', async (key) => {
+    expect(await read(key, { theme: 'light' })).toEqual({});
+  });
+
+  it('returns the default for a missing flag', async () => {
+    expect(await read('missing', { theme: 'light' })).toEqual({ theme: 'light' });
+  });
+});
+
+/** Renders a gate whose two sides read "on" and "off", and checks which one shows. */
+async function expectSide(gate: ReactElement, side: 'on' | 'off'): Promise<void> {
+  render(<Wrapper>{gate}</Wrapper>);
+
+  await waitFor(() => expect(screen.getByText(side)).toBeTruthy());
+  expect(screen.queryByText(side === 'on' ? 'off' : 'on')).toBeNull();
+}
+
 describe('gating on a non-boolean flag', () => {
   it('FlagGate shows the disabled fallback, even with a true default', async () => {
-    render(
-      <Wrapper>
-        <FlagGate flagKey="number-zero" defaultValue disabledFallback={<span>off</span>}>
-          <span>on</span>
-        </FlagGate>
-      </Wrapper>
+    await expectSide(
+      <FlagGate flagKey="number-zero" defaultValue disabledFallback={<span>off</span>}>
+        <span>on</span>
+      </FlagGate>,
+      'off'
     );
-
-    await waitFor(() => expect(screen.getByText('off')).toBeTruthy());
-    expect(screen.queryByText('on')).toBeNull();
   });
 
   it('FlagGate with invert renders its children', async () => {
-    render(
-      <Wrapper>
-        <FlagGate flagKey="string-text" invert>
-          <span>inverted</span>
-        </FlagGate>
-      </Wrapper>
+    await expectSide(
+      <FlagGate flagKey="string-text" invert disabledFallback={<span>off</span>}>
+        <span>on</span>
+      </FlagGate>,
+      'on'
     );
-
-    await waitFor(() => expect(screen.getByText('inverted')).toBeTruthy());
   });
 
-  it('withFlag shows the disabled fallback', async () => {
+  it('withFlag shows the disabled fallback, even with a true default', async () => {
     const Wrapped = withFlag('number-zero', {
       defaultValue: true,
       disabledFallback: <span>off</span>,
     })(() => <span>on</span>);
 
-    render(
-      <Wrapper>
-        <Wrapped />
-      </Wrapper>
-    );
+    await expectSide(<Wrapped />, 'off');
+  });
 
-    await waitFor(() => expect(screen.getByText('off')).toBeTruthy());
-    expect(screen.queryByText('on')).toBeNull();
+  it('withFlag with invert renders the wrapped component', async () => {
+    const Wrapped = withFlag('string-text', {
+      invert: true,
+      disabledFallback: <span>off</span>,
+    })(() => <span>on</span>);
+
+    await expectSide(<Wrapped />, 'on');
   });
 });
