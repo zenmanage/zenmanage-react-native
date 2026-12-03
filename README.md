@@ -132,7 +132,10 @@ The type of the default value picks how a flag is read. Values are never convert
 | boolean       | a boolean flag | `false`              |
 | string        | a string flag  | `""`                 |
 | number        | a number flag  | `0`                  |
-| object, array | a JSON flag    | `{}`                 |
+| object        | a JSON flag    | `{}`                 |
+| array         | a JSON array   | `[]`                 |
+
+An array default always gives an array, so a JSON flag that holds an object reads as `[]` too.
 
 A missing flag returns your default. A flag that exists with a different type does not: for example, `useBooleanFlag('retry-limit', true)` is `false` when `retry-limit` is a number flag, and `useVariant` on a boolean flag returns `""`. `FlagGate` and `withFlag` read boolean flags, so any other flag type counts as off (and renders when `invert` is set).
 

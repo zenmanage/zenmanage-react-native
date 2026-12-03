@@ -32,6 +32,7 @@ const RULES = {
     flag('number-set', 'number', 1500),
     flag('number-zero', 'number', 0),
     flag('json-object', 'json', { theme: 'dark' }),
+    flag('json-array', 'json', [1, 2]),
   ],
 };
 
@@ -141,6 +142,21 @@ describe('json reads', () => {
 
   it('returns the default for a missing flag', async () => {
     expect(await read('missing', { theme: 'light' })).toEqual({ theme: 'light' });
+  });
+
+  it('returns the array of a json flag that holds one', async () => {
+    expect(await read<number[]>('json-array', [9])).toEqual([1, 2]);
+  });
+
+  it.each(['bool-on', 'string-text', 'number-set', 'json-object'])(
+    'reads %s as an empty array through an array default',
+    async (key) => {
+      expect(await read<number[]>(key, [9])).toEqual([]);
+    }
+  );
+
+  it('returns the array default for a missing flag', async () => {
+    expect(await read<number[]>('missing', [9])).toEqual([9]);
   });
 });
 
