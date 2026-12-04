@@ -42,7 +42,7 @@ npm install @react-native-async-storage/async-storage
 ## Quick Start
 
 ```tsx
-import React from 'react';
+import React, { type JSX } from 'react';
 import { Text, View } from 'react-native';
 import { FlagsProvider, useFlag } from '@zenmanage/react-native';
 
@@ -231,6 +231,7 @@ Use it with `FlagsProvider`:
 ### Context-Based Targeting
 
 ```tsx
+import type { JSX } from 'react';
 import { Attribute, Context } from '@zenmanage/sdk';
 import { FlagsProvider, useFlag } from '@zenmanage/react-native';
 
