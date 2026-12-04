@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - **Breaking:** requires `@zenmanage/sdk` 4. Upgrade it together with this package.
+- **Breaking:** requires Node.js 22 or later (`engines.node`). Node.js 18 and 20 have reached end of life.
+- Development dependency updates, which clear the open security alerts: Vitest 5, tsup 9, React Native 0.88 and React 19.3. The `react` and `react-native` peer dependency ranges are unchanged.
 - **Breaking:** the hooks no longer convert a flag value to another type. The type of the default value picks what is read:
 
   | Default value | Flag it is read from    | Before                  | Now     |

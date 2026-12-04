@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { type JSX } from 'react';
 import { SafeAreaView, Text, View } from 'react-native';
 import { Context } from '@zenmanage/sdk';
 import { FlagsProvider, useFlag, useIdentify } from '@zenmanage/react-native';

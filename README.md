@@ -25,7 +25,7 @@ This package extends the same core runtime used by `@zenmanage/sdk` and mirrors 
 npm install @zenmanage/react-native @zenmanage/sdk react react-native
 ```
 
-This package requires `@zenmanage/sdk` 4.
+This package requires `@zenmanage/sdk` 4 and Node.js 22 or later.
 
 Optional persistent cache dependency (recommended):
 
@@ -42,7 +42,7 @@ npm install @react-native-async-storage/async-storage
 ## Quick Start
 
 ```tsx
-import React from 'react';
+import React, { type JSX } from 'react';
 import { Text, View } from 'react-native';
 import { FlagsProvider, useFlag } from '@zenmanage/react-native';
 
@@ -231,6 +231,7 @@ Use it with `FlagsProvider`:
 ### Context-Based Targeting
 
 ```tsx
+import type { JSX } from 'react';
 import { Attribute, Context } from '@zenmanage/sdk';
 import { FlagsProvider, useFlag } from '@zenmanage/react-native';
 

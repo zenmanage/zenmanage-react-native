@@ -4,6 +4,8 @@ Thanks for your interest in contributing to the Zenmanage React Native SDK.
 
 ## Development Setup
 
+You need Node.js 22.18 or later, or 24.11 or later. CI tests Node.js 22 and 24.
+
 ```bash
 npm install
 npm run validate

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { type JSX } from 'react';
 import { Text, View } from 'react-native';
 import { FlagsProvider, useFlag } from '@zenmanage/react-native';
 
