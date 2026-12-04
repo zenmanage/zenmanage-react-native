@@ -25,7 +25,7 @@ This package extends the same core runtime used by `@zenmanage/sdk` and mirrors 
 npm install @zenmanage/react-native @zenmanage/sdk react react-native
 ```
 
-This package requires `@zenmanage/sdk` 4 and Node.js 22 or later.
+This package requires `@zenmanage/sdk` 4 or 5 and Node.js 22 or later.
 
 Optional persistent cache dependency (recommended):
 

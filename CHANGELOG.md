@@ -2,11 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## 2.0.0
 
 ### Changed
 
-- **Breaking:** requires `@zenmanage/sdk` 4. Upgrade it together with this package.
+- **Breaking:** requires `@zenmanage/sdk` 4 or 5. Upgrade it together with this package.
 - **Breaking:** requires Node.js 22 or later (`engines.node`). Node.js 18 and 20 have reached end of life.
 - Development dependency updates, which clear the open security alerts: Vitest 5, tsup 9, React Native 0.88 and React 19.3. The `react` and `react-native` peer dependency ranges are unchanged.
 - **Breaking:** the hooks no longer convert a flag value to another type. The type of the default value picks what is read:
@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file.
 
   This applies to `useFlag`, `useBooleanFlag`, `useVariant`, `FlagGate` and `withFlag`. A boolean default is `true` only for a boolean flag set to `true`. A flag of another type reads as `false`, even when the default is `true`. A missing flag still returns your default. Object defaults behave as before. An array default now always gives an array: a flag that holds no array reads as `[]`, where it used to give `{}` or the flag's JSON object.
 
-  **Check this before upgrading.** `useBooleanFlag`, `FlagGate` and `withFlag` now treat a non-boolean flag as off, so `invert` renders for it. `useVariant` on a boolean flag returns `""`, not `"true"`. Read each flag with a default of the same type as the flag. If you call accessors on the returned `flag` yourself, they follow `@zenmanage/sdk` 4: `asBool()` is `true` for every string, number and JSON flag, including a number flag holding `0`, so use `flag.isEnabled()` for booleans.
+  **Check this before upgrading.** `useBooleanFlag`, `FlagGate` and `withFlag` now treat a non-boolean flag as off, so `invert` renders for it. `useVariant` on a boolean flag returns `""`, not `"true"`. Read each flag with a default of the same type as the flag. If you call accessors on the returned `flag` yourself, they follow `@zenmanage/sdk` 4 and 5: `asBool()` is `true` for every string, number and JSON flag, including a number flag holding `0`, so use `flag.isEnabled()` for booleans.
 
 ## [1.1.0] - 2026-11-21
 
