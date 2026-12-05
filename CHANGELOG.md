@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.1.0
+
+### Changed
+
+- Maintenance release with no SDK behavior changes. Development dependency updates: ESLint 8.57.1 to 10.16.0 (the lint rules now live in the flat `eslint.config.js`) and `eslint-plugin-react-hooks` 5.2.0 to 7.1.1, plus the new development dependencies `@eslint/js` 10.0.1 and `globals` 17.15.0. This clears a medium `glob` advisory in the development tree.
+
 ## 2.0.0
 
 ### Changed
