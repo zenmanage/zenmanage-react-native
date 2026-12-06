@@ -96,7 +96,7 @@ Props:
 - `cacheTtl?`: cache TTL in seconds
 - `enableUsageReporting?`: usage reporting toggle
 - `context?`: base `Context` used for evaluation
-- `defaults?`: `DefaultsCollection` fallback values
+- `defaults?`: `DefaultsCollection` fallback values, used by reads that don't name a default of their own. See [Provider Defaults](#provider-defaults)
 - `cache?`: custom cache implementation (`Cache`)
 - `preload?`: preload all flags on mount (default: `true`)
 - `refreshOnForeground?`: refresh when app returns to foreground (default: `true`)
@@ -111,13 +111,17 @@ Props:
 const { value, flag, isLoading, error, refresh } = useFlag('checkout-v2', false);
 ```
 
-### `useVariant(key, defaultVariant = 'control')`
+### `useVariant(key, defaultVariant?)`
+
+Without a `defaultVariant`, the default is the [provider's `defaults`](#provider-defaults) entry for the key, or `'control'` if there is none.
 
 ```tsx
 const { variant } = useVariant('checkout-flow', 'control');
 ```
 
-### `useBooleanFlag(key, defaultValue = false)`
+### `useBooleanFlag(key, defaultValue?)`
+
+Without a `defaultValue`, the default is the [provider's `defaults`](#provider-defaults) entry for the key, or `false` if there is none.
 
 ```tsx
 const { value } = useBooleanFlag('mobile-payments', false);
@@ -152,7 +156,7 @@ const { value: ranks } = useFlag<number[]>('ranking-weights', []);
 
 ### `withFlag(key, options)`
 
-Wraps a component so it renders only when the flag is on (or off, with `invert`):
+Wraps a component so it renders only when the flag is on (or off, with `invert`). Without a `defaultValue` option, the default is the [provider's `defaults`](#provider-defaults) entry for the key, or `false` if there is none.
 
 ```tsx
 const BetaCheckout = withFlag('beta-checkout', {
@@ -164,7 +168,7 @@ const BetaCheckout = withFlag('beta-checkout', {
 
 ### `FlagGate`
 
-Declarative conditional rendering:
+Declarative conditional rendering. It takes its default the same way `withFlag` does, from the `defaultValue` prop or the provider's `defaults`:
 
 ```tsx
 <FlagGate flagKey="beta-chat" loadingFallback={<Spinner />} disabledFallback={<LegacyChat />}>
@@ -173,6 +177,37 @@ Declarative conditional rendering:
 ```
 
 Background and foreground refreshes never show `loadingFallback`. Gated UI stays mounted while rules re-fetch, and its value updates once the new rules land.
+
+### Provider Defaults
+
+A default covers a flag that doesn't exist, or can't be loaded. You can name one on each read, or collect them on the provider:
+
+```tsx
+import { DefaultsCollection } from '@zenmanage/sdk';
+
+const defaults = DefaultsCollection.fromObject({
+  'checkout-flow': 'one-page',
+  'beta-chat': true,
+});
+
+<FlagsProvider environmentToken="mob_your_mobile_key_here" defaults={defaults}>
+  <App />
+</FlagsProvider>;
+```
+
+A default named on the read wins over the collection, as it does in `@zenmanage/sdk`:
+
+| Read                                     | Default for a missing flag               |
+| ---------------------------------------- | ---------------------------------------- |
+| `useFlag(key, defaultValue)`             | `defaultValue`, always                   |
+| `useVariant(key)`                        | the collection's entry, else `'control'` |
+| `useVariant(key, 'a')`                   | `'a'`                                    |
+| `useBooleanFlag(key)`                    | the collection's entry, else `false`     |
+| `FlagGate`, `withFlag` without a default | the collection's entry, else `false`     |
+| any of these with a default              | the default you gave                     |
+| `useFlagsContext().manager.single(key)`  | the collection's entry, else it throws   |
+
+An entry is read like a flag of its own type: for `useVariant`, an entry that isn't a string reads as `""`, and only a boolean `true` entry turns `useBooleanFlag`, `FlagGate` or `withFlag` on. The entries keep applying after `identify` and `clearIdentity`.
 
 ### `useFlagsContext()`
 
