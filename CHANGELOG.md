@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.2.0
+
+### Minor Changes
+
+- caac4de: The provider's `defaults` collection now applies to `useVariant`, `useBooleanFlag`, `FlagGate` and `withFlag` when you don't give them a default of their own. Before, their built-in `'control'` and `false` always won, so the collection never reached them.
+
+  If you pass `defaults` to `FlagsProvider`, check its entries before upgrading: for a flag that doesn't exist or can't be loaded, `useVariant(key)` now gives the entry instead of `'control'`, and a `true` entry now turns `useBooleanFlag`, `FlagGate` and `withFlag` on (or off with `invert`).
+
+  `useFlag` is unchanged: the default you pass to it wins over the collection, as in `@zenmanage/sdk`. The README now says so.
+
 ## 2.1.0
 
 ### Changed
