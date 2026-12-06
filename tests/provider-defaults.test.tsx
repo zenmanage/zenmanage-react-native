@@ -63,6 +63,20 @@ function withDefaults(
   };
 }
 
+/** Renders a read under a provider holding `entries`, and returns it once flags have loaded. */
+async function settledRead<T extends { isLoading: boolean }>(
+  read: () => T,
+  entries: Record<string, FlagValue>,
+  flags: unknown[] = []
+): Promise<T> {
+  stubRules(flags);
+
+  const { result } = renderHook(read, { wrapper: withDefaults(entries) });
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+  return result.current;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -96,49 +110,33 @@ describe('provider defaults with useVariant', () => {
   });
 
   it('prefers the default named on the call', async () => {
-    stubRules();
-
-    const { result } = renderHook(() => useVariant('checkout', 'control'), {
-      wrapper: withDefaults({ checkout: 'one-page' }),
+    const read = await settledRead(() => useVariant('checkout', 'control'), {
+      checkout: 'one-page',
     });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(result.current.variant).toBe('control');
+    expect(read.variant).toBe('control');
   });
 
   it('prefers a flag that exists over the entry', async () => {
-    stubRules([stringFlag('checkout', 'multi-page')]);
+    const read = await settledRead(() => useVariant('checkout'), { checkout: 'one-page' }, [
+      stringFlag('checkout', 'multi-page'),
+    ]);
 
-    const { result } = renderHook(() => useVariant('checkout'), {
-      wrapper: withDefaults({ checkout: 'one-page' }),
-    });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-    expect(result.current.variant).toBe('multi-page');
+    expect(read.variant).toBe('multi-page');
   });
 
   it("falls back to 'control' for a key the collection doesn't hold", async () => {
-    stubRules();
+    const read = await settledRead(() => useVariant('checkout'), { other: 'one-page' });
 
-    const { result } = renderHook(() => useVariant('checkout'), {
-      wrapper: withDefaults({ other: 'one-page' }),
-    });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-    expect(result.current.variant).toBe('control');
+    expect(read.variant).toBe('control');
   });
 
   it.each<FlagValue>([true, 42, { name: 'one-page' }])(
     'reads an entry that is not a string (%j) as an empty string',
     async (entry) => {
-      stubRules();
+      const read = await settledRead(() => useVariant('checkout'), { checkout: entry });
 
-      const { result } = renderHook(() => useVariant('checkout'), {
-        wrapper: withDefaults({ checkout: entry }),
-      });
-      await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-      expect(result.current.variant).toBe('');
+      expect(read.variant).toBe('');
     }
   );
 
@@ -148,16 +146,11 @@ describe('provider defaults with useVariant', () => {
   ])(
     'returns the flag the SDK builds from the entry $entry',
     async ({ entry, enabled, number }) => {
-      stubRules();
+      const read = await settledRead(() => useVariant('checkout'), { checkout: entry });
 
-      const { result } = renderHook(() => useVariant('checkout'), {
-        wrapper: withDefaults({ checkout: entry }),
-      });
-      await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-      expect(result.current.variant).toBe('');
-      expect(result.current.flag?.isEnabled()).toBe(enabled);
-      expect(result.current.flag?.asNumber()).toBe(number);
+      expect(read.variant).toBe('');
+      expect(read.flag?.isEnabled()).toBe(enabled);
+      expect(read.flag?.asNumber()).toBe(number);
     }
   );
 
@@ -223,25 +216,15 @@ describe('provider defaults with useBooleanFlag', () => {
     { name: 'a string entry', entries: { chat: 'true' }, expected: false },
     { name: 'a number entry', entries: { chat: 1 }, expected: false },
   ])('is off for $name', async ({ entries, expected }) => {
-    stubRules();
+    const read = await settledRead(() => useBooleanFlag('chat'), entries);
 
-    const { result } = renderHook(() => useBooleanFlag('chat'), {
-      wrapper: withDefaults(entries),
-    });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-    expect(result.current.value).toBe(expected);
+    expect(read.value).toBe(expected);
   });
 
   it('prefers the default named on the call', async () => {
-    stubRules();
+    const read = await settledRead(() => useBooleanFlag('chat', false), { chat: true });
 
-    const { result } = renderHook(() => useBooleanFlag('chat', false), {
-      wrapper: withDefaults({ chat: true }),
-    });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-    expect(result.current.value).toBe(false);
+    expect(read.value).toBe(false);
   });
 });
 
@@ -271,14 +254,9 @@ describe('provider defaults after identify and clearIdentity', () => {
 
 describe('provider defaults with useFlag', () => {
   it('keeps the default named on the call', async () => {
-    stubRules();
+    const read = await settledRead(() => useFlag('limit', 10), { limit: 20 });
 
-    const { result } = renderHook(() => useFlag('limit', 10), {
-      wrapper: withDefaults({ limit: 20 }),
-    });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-    expect(result.current.value).toBe(10);
+    expect(read.value).toBe(10);
   });
 });
 
