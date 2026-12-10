@@ -179,7 +179,10 @@ export function FlagsProvider({
         // Every failed attempt is reported, even when a custom API client or cache rethrows the
         // same Error instance: a refresh is an attempt of its own, not a second sight of an
         // earlier failure. The SDK keeps this error too, so later reads of it are deduplicated.
-        const resolvedError = toError(error);
+        // A value that isn't an Error is wrapped by the SDK, which keeps its wrapper. Use that
+        // one, so the failure is the same object when it is seen again and isn't reported twice.
+        const resolvedError =
+          error instanceof Error ? error : (readLoadError(target) ?? toError(error));
         reportedErrorRef.current = resolvedError;
         onErrorRef.current?.(resolvedError);
         setState((current) => ({ ...current, error: resolvedError }));
@@ -213,7 +216,8 @@ export function FlagsProvider({
   // Reads made after the preload (a hook's `single()`, or the first read with `preload={false}`)
   // load the rules too: lazily the first time, and again once `cacheTtl` has passed. A failed
   // load is reported as a refresh failure is: `error` is set and `onError` is called once, and
-  // `isReady` is left as it was. A load that has since succeeded clears an error the SDK held.
+  // `isReady` is left as it was. A load that has since succeeded clears an error the SDK held,
+  // and makes a provider whose preload failed ready again.
   const checkLoadError = useCallback(
     (target: FlagManager): void => {
       const loadError = readLoadError(target);
@@ -230,8 +234,11 @@ export function FlagsProvider({
         return;
       }
 
+      // A load that works clears the error and makes a provider whose preload failed ready again
       reportedErrorRef.current = null;
-      setState((current) => (current.error === null ? current : { ...current, error: null }));
+      setState((current) =>
+        current.error === null ? current : { ...current, isReady: true, error: null }
+      );
     },
     [reportError]
   );

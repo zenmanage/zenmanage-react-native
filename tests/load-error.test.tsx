@@ -276,10 +276,13 @@ describe('FlagsProvider load error reporting after the preload', () => {
     const view = renderProvider(manager);
     await expectError(view, 'API answered 500');
 
+    expect(view.getByTestId('ready').textContent).toBe('false');
+
     manager.state.loadError = null;
     await view.mountLateRead();
 
-    await waitFor(() => expect(view.getByTestId('error').textContent).toBe('none'));
+    // The read that worked clears the error and makes the provider ready again
+    await expectReadyWithoutError(view);
     expect(view.onError).toHaveBeenCalledTimes(1);
   });
 
@@ -353,6 +356,27 @@ describe('FlagsProvider load error reporting for refreshes', () => {
     expect(view.onError).toHaveBeenCalledTimes(2);
     expect(view.getByTestId('error').textContent).toBe('refresh failed');
     expect(view.getByTestId('ready').textContent).toBe('true');
+  });
+
+  it('reports a refresh that rejects with a non-Error once, as the SDK wraps it', async () => {
+    const manager = createFailingManager(null);
+    const wrapped = new Error('boom');
+    manager.refreshRules = vi.fn(async () => {
+      // As `@zenmanage/sdk` does: it keeps its own Error for a value that isn't one
+      manager.state.loadError = wrapped;
+      throw 'boom';
+    });
+    const view = renderProvider(manager);
+    await expectReadyWithoutError(view);
+
+    await act(async () => {
+      await expect(latest.refresh()).rejects.toBe(wrapped);
+    });
+    await view.reloadWithUser('1');
+
+    await expectError(view, 'boom');
+    expect(view.onError).toHaveBeenCalledTimes(1);
+    expect(view.onError).toHaveBeenCalledWith(wrapped);
   });
 
   it('reports a refresh that returns while the SDK still holds a failure, once', async () => {
