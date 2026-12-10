@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { ConfigurationError } from '@zenmanage/sdk';
 import type { Context, DefaultsCollection, FlagManager, Zenmanage } from '@zenmanage/sdk';
 import { FlagsContext } from './context';
 import { createReactNativeClient } from './createClient';
@@ -151,7 +152,9 @@ export function FlagsProvider({
     }
 
     if (!environmentToken) {
-      throw new Error('FlagsProvider requires either a client or an environmentToken.');
+      throw new ConfigurationError(
+        'FlagsProvider requires either a client or an environmentToken.'
+      );
     }
 
     return createReactNativeClient({
