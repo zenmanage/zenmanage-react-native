@@ -37,7 +37,7 @@ npm install @react-native-async-storage/async-storage
 
 - React Native/Expo runtime: use mobile keys prefixed with `mob_`
 - Client/browser-compatible flow: client keys prefixed with `cli_`
-- Server keys (`srv_`) are rejected by this package
+- Server keys (`srv_`) are rejected by this package, as is any key with another prefix. `createReactNativeClient` and `FlagsProvider` throw a `ConfigurationError` (from `@zenmanage/sdk`) before any request is made
 
 ## Quick Start
 

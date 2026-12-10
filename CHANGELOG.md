@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 
   This needs `@zenmanage/sdk` 5.2.0 or later, which adds `FlagManager.getLoadError()`. With an older SDK nothing changes. If your app treats `error` as a reason to show an error screen, check it before upgrading: it is now set when the rules can't be loaded.
 
+### Fixed
+
+- `createReactNativeClient` and `FlagsProvider` now refuse a key the SDK can't use with `ConfigurationError` from `@zenmanage/sdk`, as the JavaScript SDK does. Before, they threw a plain `Error`, so `catch (error) { if (error instanceof ConfigurationError) ... }` missed it. This covers a server key (`srv_...`), a key with an unknown prefix, and a `FlagsProvider` given neither a `client` nor an `environmentToken`. The key is still refused before any request, and the messages are unchanged. `ConfigurationError` extends `Error`, so existing `catch` blocks keep working.
+
 ## 2.2.0
 
 ### Changed
