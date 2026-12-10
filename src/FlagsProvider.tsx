@@ -32,6 +32,17 @@ function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
+/**
+ * Why the SDK's last rules load failed, or `null`. `all()` and `single()` serve defaults when
+ * the rules can't be loaded, so this is the only way to see the failure. `getLoadError()` is
+ * new in `@zenmanage/sdk` 5.2.0; an older SDK in the peer range has none and reports nothing.
+ */
+function readLoadError(manager: FlagManager): Error | null {
+  const read = (manager as Partial<Pick<FlagManager, 'getLoadError'>>).getLoadError;
+
+  return typeof read === 'function' ? (read.call(manager) ?? null) : null;
+}
+
 function describeContext(context: Context | undefined): string {
   return context === undefined ? '' : JSON.stringify(context);
 }
@@ -101,6 +112,18 @@ export function FlagsProvider({
     onErrorRef.current = onError;
   }, [onError]);
 
+  // The SDK returns the same error object until a later attempt replaces it, so a re-render, a
+  // second preload or a refresh that sees the same failure must not report it again.
+  const reportedErrorRef = useRef<Error | null>(null);
+  const reportError = useCallback((error: Error): void => {
+    if (reportedErrorRef.current === error) {
+      return;
+    }
+
+    reportedErrorRef.current = error;
+    onErrorRef.current?.(error);
+  }, []);
+
   // `context` and `defaults` are often built inline (`context={Context.single('user', id)}`),
   // so compare them by content: a new-but-equal object must not replace the flag manager,
   // which would put every mounted hook back into its loading state on each parent render.
@@ -141,22 +164,25 @@ export function FlagsProvider({
   // hooks keep serving their last value while rules re-fetch, so gated UI doesn't unmount and
   // remount on every foreground or interval refresh. A successful refresh bumps `revision`,
   // which is what makes mounted hooks re-evaluate against the new rules.
-  const refreshManager = useCallback(async (target: FlagManager): Promise<void> => {
-    try {
-      await target.refreshRules();
-      setState((current) => ({
-        ...current,
-        isReady: true,
-        error: null,
-        revision: current.revision + 1,
-      }));
-    } catch (error) {
-      const resolvedError = toError(error);
-      onErrorRef.current?.(resolvedError);
-      setState((current) => ({ ...current, error: resolvedError }));
-      throw resolvedError;
-    }
-  }, []);
+  const refreshManager = useCallback(
+    async (target: FlagManager): Promise<void> => {
+      try {
+        await target.refreshRules();
+        setState((current) => ({
+          ...current,
+          isReady: true,
+          error: null,
+          revision: current.revision + 1,
+        }));
+      } catch (error) {
+        const resolvedError = toError(error);
+        reportError(resolvedError);
+        setState((current) => ({ ...current, error: resolvedError }));
+        throw resolvedError;
+      }
+    },
+    [reportError]
+  );
 
   const refresh = useCallback(async () => {
     await refreshManager(manager);
@@ -204,12 +230,26 @@ export function FlagsProvider({
       try {
         await manager.all();
         if (!isDisposed) {
-          setState((current) => ({ ...current, isLoading: false, isReady: true, error: null }));
+          // `all()` doesn't reject when the rules can't be loaded: it serves the defaults and the
+          // SDK keeps the failure. Loading still ends, and hooks read their defaults, but the
+          // provider is not ready and carries the error, as for a preload that throws.
+          const loadError = readLoadError(manager);
+          if (loadError) {
+            reportError(loadError);
+            setState((current) => ({
+              ...current,
+              isLoading: false,
+              isReady: false,
+              error: loadError,
+            }));
+          } else {
+            setState((current) => ({ ...current, isLoading: false, isReady: true, error: null }));
+          }
         }
       } catch (error) {
         if (!isDisposed) {
           const resolvedError = toError(error);
-          onErrorRef.current?.(resolvedError);
+          reportError(resolvedError);
           setState((current) => ({
             ...current,
             isLoading: false,
@@ -225,7 +265,7 @@ export function FlagsProvider({
     return () => {
       isDisposed = true;
     };
-  }, [manager, preload]);
+  }, [manager, preload, reportError]);
 
   useEffect(() => {
     if (!refreshOnForeground) {

@@ -97,7 +97,7 @@ describe('provider defaults with useVariant', () => {
     expect(result.current.error).toBeNull();
   });
 
-  it('uses the entry when the API is unreachable', async () => {
+  it('uses the entry when the API is unreachable, and reports the failed load', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
 
     const { result } = renderHook(() => useVariant('checkout'), {
@@ -106,7 +106,7 @@ describe('provider defaults with useVariant', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(result.current.variant).toBe('one-page');
-    expect(result.current.error).toBeNull();
+    expect(result.current.error).toBeInstanceOf(Error);
   });
 
   it('prefers the default named on the call', async () => {

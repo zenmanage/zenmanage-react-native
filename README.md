@@ -103,13 +103,23 @@ Props:
 - `minForegroundRefreshIntervalMs?`: debounce for foreground refreshes (default: `30000`)
 - `backgroundRefreshIntervalMs?`: periodic refresh interval in ms (optional)
 - `appState?`: custom `AppState` adapter (for testing/advanced control)
-- `onError?`: preload/refresh error callback
+- `onError?`: preload/refresh error callback. It is called once for each failure. With `@zenmanage/sdk` 5.2.0 or later this includes a rules load that failed and fell back to your defaults; see [Failed loads](#failed-loads)
 
 ### `useFlag(key, defaultValue)`
 
 ```tsx
 const { value, flag, isLoading, error, refresh } = useFlag('checkout-v2', false);
 ```
+
+### Failed loads
+
+When the rules can't be loaded (the API is unreachable or answers with an error), the hooks, `FlagGate` and `withFlag` keep working: they return the default you gave them, or the [provider's `defaults`](#provider-defaults) entry, and nothing throws while rendering. Loading ends, and the failure shows in three places:
+
+- `error` on `useFlagsContext()` and on every hook is set, and `isReady` is `false`.
+- `onError` is called once for that failure. Re-rendering, loading again or refreshing doesn't call it again for the same failure; a new failure calls it again.
+- A later successful load or refresh clears `error`.
+
+Reporting a failed preload that fell back to defaults needs `@zenmanage/sdk` 5.2.0 or later. With an older SDK the provider reports a preload or refresh that throws, but not one that fell back to defaults.
 
 ### `useVariant(key, defaultVariant?)`
 
