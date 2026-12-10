@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Changed
+
+- A rules load that fails now shows as an error. When the API is unreachable or answers with an error, the hooks, `FlagGate` and `withFlag` still return your defaults and nothing throws while rendering, but now `error` is set on the provider and on every hook, `isReady` is `false` and `onError` is called once for that failure. A later successful load or refresh clears `error`, and makes the provider ready again if its preload had failed. This covers the preload, the first read with `preload={false}`, a reload once `cacheTtl` has passed, and refreshes (manual, foreground and interval). Only a failed preload sets `isReady` to `false`; a later failure leaves it as it was. Before, a failed load looked like an environment with no flags: `error` was `null`, `onError` wasn't called and `isReady` was `true`.
+
+  This needs `@zenmanage/sdk` 5.2.0 or later, which adds `FlagManager.getLoadError()`. With an older SDK nothing changes. If your app treats `error` as a reason to show an error screen, check it before upgrading: it is now set when the rules can't be loaded.
+
 ## 2.2.0
 
 ### Changed

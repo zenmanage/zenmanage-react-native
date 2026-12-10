@@ -32,6 +32,21 @@ function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
+/**
+ * Why the SDK's last rules load failed, or `null`. `all()` and `single()` serve defaults when
+ * the rules can't be loaded, so this is the only way to see the failure. `getLoadError()` is
+ * new in `@zenmanage/sdk` 5.2.0; an older SDK in the peer range has none and reports nothing.
+ */
+function readLoadError(manager: FlagManager): Error | null {
+  const read = (manager as Partial<Pick<FlagManager, 'getLoadError'>>).getLoadError;
+
+  return typeof read === 'function' ? (read.call(manager) ?? null) : null;
+}
+
+function hasLoadError(manager: FlagManager): boolean {
+  return typeof (manager as Partial<Pick<FlagManager, 'getLoadError'>>).getLoadError === 'function';
+}
+
 function describeContext(context: Context | undefined): string {
   return context === undefined ? '' : JSON.stringify(context);
 }
@@ -101,6 +116,21 @@ export function FlagsProvider({
     onErrorRef.current = onError;
   }, [onError]);
 
+  // The SDK keeps the error of a failed load, the same object, until a later attempt replaces it
+  // or a load succeeds. The provider can see it more than once (a re-render, a second preload,
+  // a hook's read, a refresh), so it remembers the last failure it reported and doesn't report
+  // that one again. A successful load forgets it, so a failure that reuses the same Error
+  // instance after a success is reported as the new failure it is.
+  const reportedErrorRef = useRef<Error | null>(null);
+  const reportError = useCallback((error: Error): void => {
+    if (reportedErrorRef.current === error) {
+      return;
+    }
+
+    reportedErrorRef.current = error;
+    onErrorRef.current?.(error);
+  }, []);
+
   // `context` and `defaults` are often built inline (`context={Context.single('user', id)}`),
   // so compare them by content: a new-but-equal object must not replace the flag manager,
   // which would put every mounted hook back into its loading state on each parent render.
@@ -141,22 +171,77 @@ export function FlagsProvider({
   // hooks keep serving their last value while rules re-fetch, so gated UI doesn't unmount and
   // remount on every foreground or interval refresh. A successful refresh bumps `revision`,
   // which is what makes mounted hooks re-evaluate against the new rules.
-  const refreshManager = useCallback(async (target: FlagManager): Promise<void> => {
-    try {
-      await target.refreshRules();
+  const refreshManager = useCallback(
+    async (target: FlagManager): Promise<void> => {
+      try {
+        await target.refreshRules();
+      } catch (error) {
+        // Every failed attempt is reported, even when a custom API client or cache rethrows the
+        // same Error instance: a refresh is an attempt of its own, not a second sight of an
+        // earlier failure. The SDK keeps this error too, so later reads of it are deduplicated.
+        // A value that isn't an Error is wrapped by the SDK, which keeps its wrapper. Use that
+        // one, so the failure is the same object when it is seen again and isn't reported twice.
+        const resolvedError =
+          error instanceof Error ? error : (readLoadError(target) ?? toError(error));
+        reportedErrorRef.current = resolvedError;
+        onErrorRef.current?.(resolvedError);
+        setState((current) => ({ ...current, error: resolvedError }));
+        throw resolvedError;
+      }
+
+      // `refreshRules()` returned, but the SDK may still hold a failure: a refresh that a newer
+      // load replaced returns without rules of its own. Treat that as the failure it is.
+      const loadError = readLoadError(target);
+      if (loadError) {
+        reportError(loadError);
+        setState((current) => ({
+          ...current,
+          error: loadError,
+          revision: current.revision + 1,
+        }));
+        return;
+      }
+
+      reportedErrorRef.current = null;
       setState((current) => ({
         ...current,
         isReady: true,
         error: null,
         revision: current.revision + 1,
       }));
-    } catch (error) {
-      const resolvedError = toError(error);
-      onErrorRef.current?.(resolvedError);
-      setState((current) => ({ ...current, error: resolvedError }));
-      throw resolvedError;
-    }
-  }, []);
+    },
+    [reportError]
+  );
+
+  // Reads made after the preload (a hook's `single()`, or the first read with `preload={false}`)
+  // load the rules too: lazily the first time, and again once `cacheTtl` has passed. A failed
+  // load is reported as a refresh failure is: `error` is set and `onError` is called once, and
+  // `isReady` is left as it was. A load that has since succeeded clears an error the SDK held,
+  // and makes a provider whose preload failed ready again.
+  const checkLoadError = useCallback(
+    (target: FlagManager): void => {
+      const loadError = readLoadError(target);
+
+      if (loadError) {
+        reportError(loadError);
+        setState((current) =>
+          current.error === loadError ? current : { ...current, error: loadError }
+        );
+        return;
+      }
+
+      if (!hasLoadError(target)) {
+        return;
+      }
+
+      // A load that works clears the error and makes a provider whose preload failed ready again
+      reportedErrorRef.current = null;
+      setState((current) =>
+        current.error === null ? current : { ...current, isReady: true, error: null }
+      );
+    },
+    [reportError]
+  );
 
   const refresh = useCallback(async () => {
     await refreshManager(manager);
@@ -204,12 +289,27 @@ export function FlagsProvider({
       try {
         await manager.all();
         if (!isDisposed) {
-          setState((current) => ({ ...current, isLoading: false, isReady: true, error: null }));
+          // `all()` doesn't reject when the rules can't be loaded: it serves the defaults and the
+          // SDK keeps the failure. Loading still ends, and hooks read their defaults, but the
+          // provider is not ready and carries the error, as for a preload that throws.
+          const loadError = readLoadError(manager);
+          if (loadError) {
+            reportError(loadError);
+            setState((current) => ({
+              ...current,
+              isLoading: false,
+              isReady: false,
+              error: loadError,
+            }));
+          } else {
+            reportedErrorRef.current = null;
+            setState((current) => ({ ...current, isLoading: false, isReady: true, error: null }));
+          }
         }
       } catch (error) {
         if (!isDisposed) {
           const resolvedError = toError(error);
-          onErrorRef.current?.(resolvedError);
+          reportError(resolvedError);
           setState((current) => ({
             ...current,
             isLoading: false,
@@ -225,7 +325,7 @@ export function FlagsProvider({
     return () => {
       isDisposed = true;
     };
-  }, [manager, preload]);
+  }, [manager, preload, reportError]);
 
   useEffect(() => {
     if (!refreshOnForeground) {
@@ -283,6 +383,7 @@ export function FlagsProvider({
       refresh,
       identify,
       clearIdentity,
+      checkLoadError,
     }),
     [
       resolvedClient,
@@ -293,6 +394,7 @@ export function FlagsProvider({
       refresh,
       identify,
       clearIdentity,
+      checkLoadError,
     ]
   );
 

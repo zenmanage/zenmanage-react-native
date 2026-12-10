@@ -67,6 +67,7 @@ function useEvaluation<T extends FlagValue>(
     error: providerError,
     revision,
     refresh,
+    checkLoadError,
   } = useFlagsContext();
   const stableDefault = useStableDefault(defaultValue);
   const [resolution, setResolution] = useState<Resolution<WidenFlagValue<T>> | null>(null);
@@ -92,6 +93,9 @@ function useEvaluation<T extends FlagValue>(
             error: null,
           });
         }
+
+        // Whatever happened to this hook, the read may have loaded the rules and failed to
+        checkLoadError(manager);
       },
       (error: unknown) => {
         if (isCurrent) {
@@ -103,13 +107,15 @@ function useEvaluation<T extends FlagValue>(
             error: toError(error),
           });
         }
+
+        checkLoadError(manager);
       }
     );
 
     return () => {
       isCurrent = false;
     };
-  }, [manager, key, stableDefault, fromCollection, revision, providerLoading]);
+  }, [manager, key, stableDefault, fromCollection, revision, providerLoading, checkLoadError]);
 
   // A result only counts for the key and manager that produced it. After either changes, the
   // previous result is ignored (never shown for the wrong key or context) until the new one
