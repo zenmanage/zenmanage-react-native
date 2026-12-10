@@ -43,6 +43,10 @@ function readLoadError(manager: FlagManager): Error | null {
   return typeof read === 'function' ? (read.call(manager) ?? null) : null;
 }
 
+function hasLoadError(manager: FlagManager): boolean {
+  return typeof (manager as Partial<Pick<FlagManager, 'getLoadError'>>).getLoadError === 'function';
+}
+
 function describeContext(context: Context | undefined): string {
   return context === undefined ? '' : JSON.stringify(context);
 }
@@ -112,8 +116,11 @@ export function FlagsProvider({
     onErrorRef.current = onError;
   }, [onError]);
 
-  // The SDK returns the same error object until a later attempt replaces it, so a re-render, a
-  // second preload or a refresh that sees the same failure must not report it again.
+  // The SDK keeps the error of a failed load, the same object, until a later attempt replaces it
+  // or a load succeeds. The provider can see it more than once (a re-render, a second preload,
+  // a hook's read, a refresh), so it remembers the last failure it reported and doesn't report
+  // that one again. A successful load forgets it, so a failure that reuses the same Error
+  // instance after a success is reported as the new failure it is.
   const reportedErrorRef = useRef<Error | null>(null);
   const reportError = useCallback((error: Error): void => {
     if (reportedErrorRef.current === error) {
@@ -168,18 +175,63 @@ export function FlagsProvider({
     async (target: FlagManager): Promise<void> => {
       try {
         await target.refreshRules();
-        setState((current) => ({
-          ...current,
-          isReady: true,
-          error: null,
-          revision: current.revision + 1,
-        }));
       } catch (error) {
+        // Every failed attempt is reported, even when a custom API client or cache rethrows the
+        // same Error instance: a refresh is an attempt of its own, not a second sight of an
+        // earlier failure. The SDK keeps this error too, so later reads of it are deduplicated.
         const resolvedError = toError(error);
-        reportError(resolvedError);
+        reportedErrorRef.current = resolvedError;
+        onErrorRef.current?.(resolvedError);
         setState((current) => ({ ...current, error: resolvedError }));
         throw resolvedError;
       }
+
+      // `refreshRules()` returned, but the SDK may still hold a failure: a refresh that a newer
+      // load replaced returns without rules of its own. Treat that as the failure it is.
+      const loadError = readLoadError(target);
+      if (loadError) {
+        reportError(loadError);
+        setState((current) => ({
+          ...current,
+          error: loadError,
+          revision: current.revision + 1,
+        }));
+        return;
+      }
+
+      reportedErrorRef.current = null;
+      setState((current) => ({
+        ...current,
+        isReady: true,
+        error: null,
+        revision: current.revision + 1,
+      }));
+    },
+    [reportError]
+  );
+
+  // Reads made after the preload (a hook's `single()`, or the first read with `preload={false}`)
+  // load the rules too: lazily the first time, and again once `cacheTtl` has passed. A failed
+  // load is reported as a refresh failure is: `error` is set and `onError` is called once, and
+  // `isReady` is left as it was. A load that has since succeeded clears an error the SDK held.
+  const checkLoadError = useCallback(
+    (target: FlagManager): void => {
+      const loadError = readLoadError(target);
+
+      if (loadError) {
+        reportError(loadError);
+        setState((current) =>
+          current.error === loadError ? current : { ...current, error: loadError }
+        );
+        return;
+      }
+
+      if (!hasLoadError(target)) {
+        return;
+      }
+
+      reportedErrorRef.current = null;
+      setState((current) => (current.error === null ? current : { ...current, error: null }));
     },
     [reportError]
   );
@@ -243,6 +295,7 @@ export function FlagsProvider({
               error: loadError,
             }));
           } else {
+            reportedErrorRef.current = null;
             setState((current) => ({ ...current, isLoading: false, isReady: true, error: null }));
           }
         }
@@ -323,6 +376,7 @@ export function FlagsProvider({
       refresh,
       identify,
       clearIdentity,
+      checkLoadError,
     }),
     [
       resolvedClient,
@@ -333,6 +387,7 @@ export function FlagsProvider({
       refresh,
       identify,
       clearIdentity,
+      checkLoadError,
     ]
   );
 

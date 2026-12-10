@@ -89,6 +89,14 @@ export interface FlagsContextValue {
   refresh: () => Promise<void>;
   identify: (context: Context, options?: IdentifyOptions) => Promise<void>;
   clearIdentity: (options?: IdentifyOptions) => Promise<void>;
+  /**
+   * Used by the hooks after a read. A read loads the rules too (lazily with `preload={false}`,
+   * and again after `cacheTtl`), and `@zenmanage/sdk` serves defaults when that load fails, so
+   * this reports the failure the SDK kept. Not part of the public API.
+   *
+   * @internal
+   */
+  checkLoadError: (manager: FlagManager) => void;
 }
 
 export interface UseFlagResult<T extends FlagValue> {

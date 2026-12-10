@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, waitFor, type RenderResult } from '@testing-library/react';
 import { Context } from '@zenmanage/sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlagsProvider } from '../src/FlagsProvider';
@@ -18,7 +18,14 @@ type Probe = ReturnType<typeof useFlagsContext>;
 
 let latest: Probe;
 
-function StateProbe(): JSX.Element {
+/** A second read, mounted on demand: it is the read that loads the rules lazily. */
+function LateRead(): JSX.Element {
+  const flag = useFlag('late', 'fallback');
+
+  return <span data-testid="late">{flag.value}</span>;
+}
+
+function StateProbe({ withLateRead = false }: { withLateRead?: boolean }): JSX.Element {
   latest = useFlagsContext();
   const flag = useFlag('feature', 'fallback');
 
@@ -30,6 +37,7 @@ function StateProbe(): JSX.Element {
       <span data-testid="hook-error">{flag.error?.message ?? 'none'}</span>
       <span data-testid="hook-loading">{String(flag.isLoading)}</span>
       <span data-testid="value">{flag.value}</span>
+      {withLateRead ? <LateRead /> : null}
     </div>
   );
 }
@@ -62,16 +70,43 @@ function createFailingManager(initial: Error | null): FailingManager {
   return root;
 }
 
-function renderProvider(manager: MockManager, props: Record<string, unknown> = {}) {
+type Props = Record<string, unknown>;
+
+function renderProvider(manager: MockManager, props: Props = {}) {
   const client = createMockClient(manager);
   const onError = vi.fn();
-  const view = render(
-    <FlagsProvider client={client as never} preload onError={onError} {...props}>
-      <StateProbe />
+  const element = (extra: Props = {}, withLateRead = false) => (
+    <FlagsProvider client={client as never} preload onError={onError} {...props} {...extra}>
+      <StateProbe withLateRead={withLateRead} />
     </FlagsProvider>
   );
+  const view = render(element());
 
-  return { ...view, onError, client };
+  return {
+    ...view,
+    onError,
+    /** Gives the provider another context, which makes a new manager that preloads again. */
+    async reloadWithUser(userId: string): Promise<void> {
+      const callsBefore = manager.all.mock.calls.length;
+      view.rerender(element({ context: Context.single('user', userId) }));
+      await waitFor(() => expect(manager.all.mock.calls.length).toBeGreaterThan(callsBefore));
+      await waitFor(() => expect(view.getByTestId('loading').textContent).toBe('false'));
+    },
+    /** Mounts a second read, which loads the rules lazily when the first load didn't. */
+    async mountLateRead(): Promise<void> {
+      view.rerender(element({}, true));
+      await waitFor(() => expect(manager.single).toHaveBeenCalledWith('late', 'fallback'));
+    },
+  };
+}
+
+async function expectError(view: RenderResult, message: string): Promise<void> {
+  await waitFor(() => expect(view.getByTestId('error').textContent).toBe(message));
+}
+
+async function expectReadyWithoutError(view: RenderResult): Promise<void> {
+  await waitFor(() => expect(view.getByTestId('ready').textContent).toBe('true'));
+  expect(view.getByTestId('error').textContent).toBe('none');
 }
 
 afterEach(() => {
@@ -99,7 +134,7 @@ describe('FlagsProvider load error reporting', () => {
     const manager = createFailingManager(new Error('API answered 500'));
     const client = createMockClient(manager);
     const onError = vi.fn();
-    const { getByTestId } = render(
+    const view = render(
       <StrictMode>
         <FlagsProvider client={client as never} preload onError={onError}>
           <StateProbe />
@@ -107,87 +142,76 @@ describe('FlagsProvider load error reporting', () => {
       </StrictMode>
     );
 
-    await waitFor(() => expect(getByTestId('error').textContent).toBe('API answered 500'));
+    await expectError(view, 'API answered 500');
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
   it('does not report the same failure again when the provider loads again', async () => {
-    const failure = new Error('API answered 500');
-    const manager = createFailingManager(failure);
-    const { getByTestId, onError, rerender, client } = renderProvider(manager);
-    await waitFor(() => expect(getByTestId('error').textContent).toBe('API answered 500'));
+    const manager = createFailingManager(new Error('API answered 500'));
+    const view = renderProvider(manager);
+    await expectError(view, 'API answered 500');
 
-    // A new context makes a new manager, which preloads again and finds the same failure
-    rerender(
-      <FlagsProvider
-        client={client as never}
-        preload
-        onError={onError}
-        context={Context.single('user', '1')}
-      >
-        <StateProbe />
-      </FlagsProvider>
-    );
+    await view.reloadWithUser('1');
 
-    await waitFor(() => expect(manager.all).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(getByTestId('loading').textContent).toBe('false'));
-    expect(getByTestId('error').textContent).toBe('API answered 500');
-    expect(onError).toHaveBeenCalledTimes(1);
+    await expectError(view, 'API answered 500');
+    expect(view.onError).toHaveBeenCalledTimes(1);
   });
 
   it('reports a different failure as a new one', async () => {
     const manager = createFailingManager(new Error('first'));
-    const { getByTestId, onError, rerender, client } = renderProvider(manager);
-    await waitFor(() => expect(getByTestId('error').textContent).toBe('first'));
+    const view = renderProvider(manager);
+    await expectError(view, 'first');
 
     manager.state.loadError = new Error('second');
-    rerender(
-      <FlagsProvider
-        client={client as never}
-        preload
-        onError={onError}
-        context={Context.single('user', '1')}
-      >
-        <StateProbe />
-      </FlagsProvider>
-    );
+    await view.reloadWithUser('1');
 
-    await waitFor(() => expect(getByTestId('error').textContent).toBe('second'));
-    expect(onError).toHaveBeenCalledTimes(2);
-    expect(onError.mock.calls.map(([error]) => (error as Error).message)).toEqual([
+    await expectError(view, 'second');
+    expect(view.onError.mock.calls.map(([error]) => (error as Error).message)).toEqual([
       'first',
       'second',
     ]);
   });
 
+  it('reports a failure that reuses the same Error instance after a success', async () => {
+    const reused = new Error('API answered 500');
+    const manager = createFailingManager(reused);
+    const view = renderProvider(manager);
+    await expectError(view, 'API answered 500');
+
+    manager.state.loadError = null;
+    await view.reloadWithUser('1');
+    await expectReadyWithoutError(view);
+
+    manager.state.loadError = reused;
+    await view.reloadWithUser('2');
+
+    await expectError(view, 'API answered 500');
+    expect(view.onError).toHaveBeenCalledTimes(2);
+  });
+
   it('has no error when the load succeeded', async () => {
-    const manager = createFailingManager(null);
-    const { getByTestId, onError } = renderProvider(manager);
+    const view = renderProvider(createFailingManager(null));
 
-    await waitFor(() => expect(getByTestId('ready').textContent).toBe('true'));
-
-    expect(getByTestId('error').textContent).toBe('none');
-    expect(onError).not.toHaveBeenCalled();
+    await expectReadyWithoutError(view);
+    expect(view.onError).not.toHaveBeenCalled();
   });
 
   it('treats a getLoadError that returns undefined as no failure', async () => {
     const manager = createFailingManager(null);
     manager.getLoadError = vi.fn(() => undefined);
-    const { getByTestId, onError } = renderProvider(manager);
+    const view = renderProvider(manager);
 
-    await waitFor(() => expect(getByTestId('ready').textContent).toBe('true'));
-    expect(onError).not.toHaveBeenCalled();
+    await expectReadyWithoutError(view);
+    expect(view.onError).not.toHaveBeenCalled();
   });
 
   it('reports nothing with an SDK that has no getLoadError (4.x to 5.1)', async () => {
     const manager = createMockManager();
     expect(manager.getLoadError).toBeUndefined();
-    const { getByTestId, onError } = renderProvider(manager);
+    const view = renderProvider(manager);
 
-    await waitFor(() => expect(getByTestId('ready').textContent).toBe('true'));
-
-    expect(getByTestId('error').textContent).toBe('none');
-    expect(onError).not.toHaveBeenCalled();
+    await expectReadyWithoutError(view);
+    expect(view.onError).not.toHaveBeenCalled();
   });
 
   it('still reports a preload that throws', async () => {
@@ -195,25 +219,97 @@ describe('FlagsProvider load error reporting', () => {
     manager.all = vi.fn(async () => {
       throw new Error('network issue');
     });
-    const { getByTestId, onError } = renderProvider(manager);
+    const view = renderProvider(manager);
 
-    await waitFor(() => expect(getByTestId('error').textContent).toBe('network issue'));
-    expect(onError).toHaveBeenCalledTimes(1);
+    await expectError(view, 'network issue');
+    expect(view.onError).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('FlagsProvider load error reporting after the preload', () => {
+  /** A read that loads the rules lazily and fails to, as the SDK's `single()` does. */
+  function failOnRead(manager: FailingManager, key: string, failure: Error): void {
+    const read = manager.single.getMockImplementation()!;
+    manager.single.mockImplementation(async (name: string, defaultValue?: never) => {
+      if (name === key) {
+        manager.state.loadError = failure;
+      }
+
+      return read(name, defaultValue);
+    });
+  }
+
+  it('reports a lazy load that fails with preload off: error is set, onError once, isReady unchanged', async () => {
+    const failure = new Error('API answered 500');
+    const manager = createFailingManager(null);
+    failOnRead(manager, 'feature', failure);
+    const view = renderProvider(manager, { preload: false });
+
+    await expectError(view, 'API answered 500');
+
+    expect(view.getByTestId('ready').textContent).toBe('true');
+    expect(view.getByTestId('value').textContent).toBe('fallback');
+    expect(view.onError).toHaveBeenCalledTimes(1);
+    expect(view.onError).toHaveBeenCalledWith(failure);
   });
 
+  it('reports a reload after cacheTtl that fails, once, and leaves isReady as it was', async () => {
+    const failure = new Error('reload failed');
+    const manager = createFailingManager(null);
+    failOnRead(manager, 'late', failure);
+    const view = renderProvider(manager);
+    await expectReadyWithoutError(view);
+
+    await view.mountLateRead();
+
+    await expectError(view, 'reload failed');
+    expect(view.getByTestId('ready').textContent).toBe('true');
+    expect(view.onError).toHaveBeenCalledTimes(1);
+
+    // Another read that finds the same failure doesn't report it again
+    await view.reloadWithUser('1');
+    expect(view.onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears an error the SDK held once a later read loads the rules', async () => {
+    const manager = createFailingManager(new Error('API answered 500'));
+    const view = renderProvider(manager);
+    await expectError(view, 'API answered 500');
+
+    manager.state.loadError = null;
+    await view.mountLateRead();
+
+    await waitFor(() => expect(view.getByTestId('error').textContent).toBe('none'));
+    expect(view.onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the error of a failed preload when the SDK has no getLoadError and a read succeeds', async () => {
+    const manager = createMockManager();
+    manager.all = vi.fn(async () => {
+      throw new Error('network issue');
+    });
+    const view = renderProvider(manager);
+    await expectError(view, 'network issue');
+
+    await view.mountLateRead();
+
+    expect(view.getByTestId('error').textContent).toBe('network issue');
+  });
+});
+
+describe('FlagsProvider load error reporting for refreshes', () => {
   it('clears the error when a later refresh succeeds', async () => {
     const manager = createFailingManager(new Error('API answered 500'));
-    const { getByTestId, onError } = renderProvider(manager);
-    await waitFor(() => expect(getByTestId('error').textContent).toBe('API answered 500'));
+    const view = renderProvider(manager);
+    await expectError(view, 'API answered 500');
 
     manager.state.loadError = null;
     await act(async () => {
       await latest.refresh();
     });
 
-    await waitFor(() => expect(getByTestId('error').textContent).toBe('none'));
-    expect(getByTestId('ready').textContent).toBe('true');
-    expect(onError).toHaveBeenCalledTimes(1);
+    await expectReadyWithoutError(view);
+    expect(view.onError).toHaveBeenCalledTimes(1);
   });
 
   it('reports a failed refresh once, and not again when the next preload finds the same error', async () => {
@@ -223,30 +319,62 @@ describe('FlagsProvider load error reporting', () => {
       manager.state.loadError = refreshFailure;
       throw refreshFailure;
     });
-    const { getByTestId, onError, rerender, client } = renderProvider(manager);
-    await waitFor(() => expect(getByTestId('ready').textContent).toBe('true'));
+    const view = renderProvider(manager);
+    await expectReadyWithoutError(view);
 
     await act(async () => {
       await expect(latest.refresh()).rejects.toBe(refreshFailure);
     });
-    expect(onError).toHaveBeenCalledTimes(1);
+    expect(view.onError).toHaveBeenCalledTimes(1);
 
     // The SDK still holds the refresh's failure, so the next preload sees the same object
-    rerender(
-      <FlagsProvider
-        client={client as never}
-        preload
-        onError={onError}
-        context={Context.single('user', '1')}
-      >
-        <StateProbe />
-      </FlagsProvider>
-    );
-    await waitFor(() => expect(manager.all).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(getByTestId('loading').textContent).toBe('false'));
+    await view.reloadWithUser('1');
 
-    expect(getByTestId('error').textContent).toBe('refresh failed');
-    expect(onError).toHaveBeenCalledTimes(1);
+    await expectError(view, 'refresh failed');
+    expect(view.onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports every failed refresh, even when the same Error instance is thrown each time', async () => {
+    const manager = createFailingManager(null);
+    const reused = new Error('refresh failed');
+    manager.refreshRules = vi.fn(async () => {
+      manager.state.loadError = reused;
+      throw reused;
+    });
+    const view = renderProvider(manager);
+    await expectReadyWithoutError(view);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await act(async () => {
+        await expect(latest.refresh()).rejects.toBe(reused);
+      });
+    }
+
+    expect(view.onError).toHaveBeenCalledTimes(2);
+    expect(view.getByTestId('error').textContent).toBe('refresh failed');
+    expect(view.getByTestId('ready').textContent).toBe('true');
+  });
+
+  it('reports a refresh that returns while the SDK still holds a failure, once', async () => {
+    const manager = createFailingManager(null);
+    const heldFailure = new Error('a newer load failed');
+    manager.refreshRules = vi.fn(async () => {
+      manager.state.loadError = heldFailure;
+    });
+    const view = renderProvider(manager);
+    await expectReadyWithoutError(view);
+    const revisionBefore = latest.revision;
+
+    await act(async () => {
+      await latest.refresh();
+      await latest.refresh();
+    });
+
+    await expectError(view, 'a newer load failed');
+    expect(view.onError).toHaveBeenCalledTimes(1);
+    expect(view.onError).toHaveBeenCalledWith(heldFailure);
+    expect(view.getByTestId('ready').textContent).toBe('true');
+    expect(latest.revision).toBeGreaterThan(revisionBefore);
   });
 
   it('reports a failed foreground refresh once', async () => {
@@ -261,25 +389,28 @@ describe('FlagsProvider load error reporting', () => {
         return { remove: () => undefined };
       },
     };
-    const { getByTestId, onError } = renderProvider(manager, {
-      appState,
-      minForegroundRefreshIntervalMs: 0,
-    });
-    await waitFor(() => expect(getByTestId('ready').textContent).toBe('true'));
+    const view = renderProvider(manager, { appState, minForegroundRefreshIntervalMs: 0 });
+    await expectReadyWithoutError(view);
 
     await act(async () => {
       toForeground('active');
     });
 
-    await waitFor(() => expect(getByTestId('error').textContent).toBe('foreground refresh failed'));
-    expect(onError).toHaveBeenCalledTimes(1);
+    await expectError(view, 'foreground refresh failed');
+    expect(view.onError).toHaveBeenCalledTimes(1);
   });
 
-  it('does not read the failure when preload is off', async () => {
+  it('does not read the failure when preload is off and nothing has read yet', async () => {
     const manager = createFailingManager(new Error('API answered 500'));
-    const { getByTestId, onError } = renderProvider(manager, { preload: false });
+    const client = createMockClient(manager);
+    const onError = vi.fn();
+    render(
+      <FlagsProvider client={client as never} preload={false} onError={onError}>
+        {null}
+      </FlagsProvider>
+    );
 
-    await waitFor(() => expect(getByTestId('ready').textContent).toBe('true'));
+    await waitFor(() => expect(client.flags).toHaveBeenCalled());
 
     expect(manager.getLoadError).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
