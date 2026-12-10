@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { AppState } from 'react-native';
 import { ConfigurationError } from '@zenmanage/sdk';
 import type { Context, DefaultsCollection, FlagManager, Zenmanage } from '@zenmanage/sdk';
 import { FlagsContext } from './context';
@@ -10,23 +11,6 @@ interface ProviderState {
   isReady: boolean;
   error: Error | null;
   revision: number;
-}
-
-function getDefaultAppState(): AppStateLike | undefined {
-  try {
-    // Dynamic require keeps the package test-friendly and avoids hard crashes outside RN runtimes.
-    const loader = new Function('return typeof require !== "undefined" ? require : null')() as
-      ((id: string) => unknown) | null;
-
-    if (!loader) {
-      return undefined;
-    }
-
-    const reactNativeModule = loader('react-native') as { AppState?: AppStateLike };
-    return reactNativeModule.AppState;
-  } catch {
-    return undefined;
-  }
 }
 
 function toError(error: unknown): Error {
@@ -335,10 +319,10 @@ export function FlagsProvider({
       return;
     }
 
-    const runtimeAppState = appState ?? getDefaultAppState();
-    if (!runtimeAppState) {
-      return;
-    }
+    // React Native's own AppState unless the app passes an adapter. It has to be a real import:
+    // Metro only resolves what the module graph names, and a lookup through `new Function`
+    // can't see Metro's module-scoped `require`.
+    const runtimeAppState: AppStateLike = appState ?? AppState;
 
     const sub = runtimeAppState.addEventListener('change', (nextState: string) => {
       if (nextState !== 'active') {

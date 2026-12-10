@@ -1,6 +1,13 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    // The real `react-native` is Flow source that Node can't load; tests get a stub.
+    alias: {
+      'react-native': fileURLToPath(new URL('./tests/mocks/react-native.ts', import.meta.url)),
+    },
+  },
   test: {
     globals: true,
     environment: 'jsdom',
