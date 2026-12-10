@@ -15,7 +15,7 @@ describe('foreground refresh with the default AppState', () => {
     vi.useRealTimers();
   });
 
-  function renderProvider(props: Record<string, unknown> = {}) {
+  async function renderProvider(props: Record<string, unknown> = {}) {
     const manager = createMockManager({});
     const client = createMockClient(manager);
 
@@ -30,18 +30,21 @@ describe('foreground refresh with the default AppState', () => {
       </FlagsProvider>
     );
 
+    // The default AppState arrives through a dynamic import(), so let it settle.
+    await act(async () => undefined);
+
     return { manager, view };
   }
 
-  it('listens to React Native AppState without an appState prop', () => {
-    renderProvider();
+  it('listens to React Native AppState without an appState prop', async () => {
+    await renderProvider();
 
     expect(AppState.addEventListener).toHaveBeenCalledWith('change', expect.any(Function));
     expect(appStateListenerCount()).toBe(1);
   });
 
   it('refreshes the rules when the app comes to the foreground', async () => {
-    const { manager } = renderProvider();
+    const { manager } = await renderProvider();
 
     await act(async () => {
       emitAppState('background');
@@ -55,7 +58,7 @@ describe('foreground refresh with the default AppState', () => {
   });
 
   it('ignores the inactive and background states', async () => {
-    const { manager } = renderProvider();
+    const { manager } = await renderProvider();
 
     await act(async () => {
       emitAppState('inactive');
@@ -67,7 +70,7 @@ describe('foreground refresh with the default AppState', () => {
 
   it('keeps minForegroundRefreshIntervalMs between two foreground refreshes', async () => {
     vi.useFakeTimers();
-    const { manager } = renderProvider({ minForegroundRefreshIntervalMs: 30_000 });
+    const { manager } = await renderProvider({ minForegroundRefreshIntervalMs: 30_000 });
 
     await act(async () => {
       emitAppState('active');
@@ -82,8 +85,8 @@ describe('foreground refresh with the default AppState', () => {
     expect(manager.refreshRules).toHaveBeenCalledTimes(2);
   });
 
-  it('stops listening when the provider unmounts', () => {
-    const { view } = renderProvider();
+  it('stops listening when the provider unmounts', async () => {
+    const { view } = await renderProvider();
     expect(appStateListenerCount()).toBe(1);
 
     view.unmount();
@@ -91,18 +94,59 @@ describe('foreground refresh with the default AppState', () => {
     expect(appStateListenerCount()).toBe(0);
   });
 
-  it('does not listen when refreshOnForeground is false', () => {
-    renderProvider({ refreshOnForeground: false });
+  it('does not listen when refreshOnForeground is false', async () => {
+    await renderProvider({ refreshOnForeground: false });
 
     expect(AppState.addEventListener).not.toHaveBeenCalled();
   });
 
-  it('prefers an appState prop over React Native AppState', () => {
+  it('prefers an appState prop over React Native AppState', async () => {
     const appState = { addEventListener: vi.fn(() => ({ remove: vi.fn() })) };
 
-    renderProvider({ appState });
+    await renderProvider({ appState });
 
     expect(appState.addEventListener).toHaveBeenCalledTimes(1);
     expect(AppState.addEventListener).not.toHaveBeenCalled();
+  });
+
+  it('does not subscribe when the provider unmounts before the import settles', async () => {
+    const manager = createMockManager({});
+    const client = createMockClient(manager);
+
+    const view = render(
+      <FlagsProvider client={client as never} preload={false}>
+        {null}
+      </FlagsProvider>
+    );
+    view.unmount();
+    await act(async () => undefined);
+
+    expect(appStateListenerCount()).toBe(0);
+  });
+
+  it('loads and renders without react-native, and just skips the foreground refresh', async () => {
+    vi.resetModules();
+    vi.doMock('react-native', () => {
+      throw new Error('Cannot find module react-native');
+    });
+
+    try {
+      const { FlagsProvider: IsolatedProvider } = await import('../src/FlagsProvider');
+      const manager = createMockManager({});
+      const client = createMockClient(manager);
+
+      const view = render(
+        <IsolatedProvider client={client as never} preload={false}>
+          {null}
+        </IsolatedProvider>
+      );
+      await act(async () => undefined);
+
+      expect(manager.refreshRules).not.toHaveBeenCalled();
+      expect(() => view.unmount()).not.toThrow();
+    } finally {
+      vi.doUnmock('react-native');
+      vi.resetModules();
+    }
   });
 });

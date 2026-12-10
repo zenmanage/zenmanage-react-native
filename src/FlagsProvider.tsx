@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { AppState } from 'react-native';
 import { ConfigurationError } from '@zenmanage/sdk';
 import type { Context, DefaultsCollection, FlagManager, Zenmanage } from '@zenmanage/sdk';
 import { FlagsContext } from './context';
@@ -11,6 +10,23 @@ interface ProviderState {
   isReady: boolean;
   error: Error | null;
   revision: number;
+}
+
+/**
+ * React Native's own `AppState`, for a provider that wasn't given an `appState`.
+ *
+ * It is a dynamic `import()` with a literal specifier on purpose. Metro bundles that and
+ * resolves it in a real app, which a lookup through `new Function('return require')` can't:
+ * Metro's `require` is module-scoped, so code made by `new Function` doesn't see it. A static
+ * import would also work in Metro, but it would make this whole package fail to load in Node
+ * (SSR, unit tests) even for an app that passes its own adapter. Here a failed import only
+ * means there is no foreground refresh, and nothing throws.
+ */
+function loadDefaultAppState(): Promise<AppStateLike | undefined> {
+  return import('react-native').then(
+    (module) => module.AppState,
+    () => undefined
+  );
 }
 
 function toError(error: unknown): Error {
@@ -319,27 +335,39 @@ export function FlagsProvider({
       return;
     }
 
-    // React Native's own AppState unless the app passes an adapter. It has to be a real import:
-    // Metro only resolves what the module graph names, and a lookup through `new Function`
-    // can't see Metro's module-scoped `require`.
-    const runtimeAppState: AppStateLike = appState ?? AppState;
+    let cancelled = false;
+    let subscription: { remove(): void } | undefined;
 
-    const sub = runtimeAppState.addEventListener('change', (nextState: string) => {
-      if (nextState !== 'active') {
-        return;
-      }
+    const subscribe = (runtimeAppState: AppStateLike): void => {
+      subscription = runtimeAppState.addEventListener('change', (nextState: string) => {
+        if (nextState !== 'active') {
+          return;
+        }
 
-      const now = Date.now();
-      if (now - lastForegroundRefresh.current < minForegroundRefreshIntervalMs) {
-        return;
-      }
+        const now = Date.now();
+        if (now - lastForegroundRefresh.current < minForegroundRefreshIntervalMs) {
+          return;
+        }
 
-      lastForegroundRefresh.current = now;
-      void refresh().catch(() => undefined);
-    });
+        lastForegroundRefresh.current = now;
+        void refresh().catch(() => undefined);
+      });
+    };
+
+    if (appState) {
+      subscribe(appState);
+    } else {
+      void loadDefaultAppState().then((runtimeAppState) => {
+        // The provider can unmount, or this effect run again, before the import settles.
+        if (!cancelled && runtimeAppState) {
+          subscribe(runtimeAppState);
+        }
+      });
+    }
 
     return () => {
-      sub.remove();
+      cancelled = true;
+      subscription?.remove();
     };
   }, [appState, minForegroundRefreshIntervalMs, refresh, refreshOnForeground]);
 
