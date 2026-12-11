@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.4.0
+
+### Changed
+
+- Maintenance release with no SDK behavior changes. Development dependency updates: `jsdom` 24.1.3 to 31.0.1, `vite` 6.4.6 to 8.4.1 and `@types/node` 22.20.7 to 26.6.11, and the `actions/setup-node` action 7.1.0 to 7.2.0 that CI and publishing use. The package's dependencies, peer dependencies and Node.js requirement don't change, and neither do the files it ships.
+
 ## 2.3.0
 
 ### Changed
