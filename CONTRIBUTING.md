@@ -29,6 +29,12 @@ npm run test:coverage
 npm run build
 ```
 
+## TypeScript 7
+
+`tsc` (type-check) runs TypeScript 7, installed as the `@typescript/native` dev dependency. TypeScript 7 has no compiler API yet, so the tools that need one (typescript-eslint and the declaration build in tsup) get TypeScript 6 through `"typescript": "npm:@typescript/typescript6"`. That is why `package.json` has both. `npx tsc6` runs the TypeScript 6 compiler if you need to compare the two.
+
+Generate the lockfile with npm 10 (what Node 22 ships). Both npm 10 and npm 11 install from it; a lockfile written by npm 11 can fail `npm ci` on npm 10.
+
 ## Testing Guidelines
 
 - Add tests for all public API changes
