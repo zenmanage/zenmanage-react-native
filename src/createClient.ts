@@ -1,4 +1,4 @@
-import { Zenmanage } from '@zenmanage/sdk';
+import { ConfigurationError, Zenmanage } from '@zenmanage/sdk';
 import type { Cache, Config, Logger } from '@zenmanage/sdk';
 import type { CreateReactNativeClientOptions } from './types';
 
@@ -10,7 +10,7 @@ const MOBILE_KEY_PREFIX = 'mob_';
 // underlying @zenmanage/sdk. Must be allow-listed in api's EnsureClientAgentIsValid.
 const CLIENT_AGENT = 'zenmanage-react-native';
 // Keep in sync with package.json "version"; tests/create-client.test.ts fails if they drift.
-const SDK_VERSION = '2.1.0';
+const SDK_VERSION = '2.3.0';
 
 const noop = (): void => undefined;
 
@@ -23,13 +23,13 @@ const NULL_LOGGER: Logger = {
 
 function validateReactNativeToken(token: string): void {
   if (token.startsWith(SERVER_KEY_PREFIX)) {
-    throw new Error(
+    throw new ConfigurationError(
       `Invalid environment token for React Native runtime: server key provided. Use ${CLIENT_KEY_PREFIX}... or ${MOBILE_KEY_PREFIX}...`
     );
   }
 
   if (!token.startsWith(CLIENT_KEY_PREFIX) && !token.startsWith(MOBILE_KEY_PREFIX)) {
-    throw new Error(
+    throw new ConfigurationError(
       `Invalid environment token format. Expected ${CLIENT_KEY_PREFIX}... or ${MOBILE_KEY_PREFIX}...`
     );
   }

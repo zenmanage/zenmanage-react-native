@@ -1,5 +1,5 @@
 import { act, render, waitFor } from '@testing-library/react';
-import { Context, DefaultsCollection } from '@zenmanage/sdk';
+import { ConfigurationError, Context, DefaultsCollection } from '@zenmanage/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { FlagsProvider } from '../src/FlagsProvider';
 import { useFlagsContext } from '../src/context';
@@ -18,10 +18,22 @@ function ContextProbe(): JSX.Element {
 }
 
 describe('FlagsProvider', () => {
-  it('throws if neither client nor environmentToken is provided', () => {
-    expect(() => render(<FlagsProvider>{null}</FlagsProvider>)).toThrow(
+  it('throws a ConfigurationError if neither client nor environmentToken is provided', () => {
+    const renderProvider = () => render(<FlagsProvider>{null}</FlagsProvider>);
+
+    expect(renderProvider).toThrow(ConfigurationError);
+    expect(renderProvider).toThrow(
       'FlagsProvider requires either a client or an environmentToken.'
     );
+  });
+
+  it('throws a ConfigurationError for a server key and for an unknown prefix', () => {
+    expect(() =>
+      render(<FlagsProvider environmentToken="srv_example">{null}</FlagsProvider>)
+    ).toThrow(ConfigurationError);
+    expect(() =>
+      render(<FlagsProvider environmentToken="abc_example">{null}</FlagsProvider>)
+    ).toThrow(ConfigurationError);
   });
 
   it('marks provider as ready after preload', async () => {

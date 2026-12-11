@@ -37,7 +37,7 @@ npm install @react-native-async-storage/async-storage
 
 - React Native/Expo runtime: use mobile keys prefixed with `mob_`
 - Client/browser-compatible flow: client keys prefixed with `cli_`
-- Server keys (`srv_`) are rejected by this package
+- Server keys (`srv_`) are rejected by this package, as is any key with another prefix. `createReactNativeClient` and `FlagsProvider` throw a `ConfigurationError` (from `@zenmanage/sdk`) before any request is made
 
 ## Quick Start
 
@@ -96,14 +96,14 @@ Props:
 - `cacheTtl?`: cache TTL in seconds
 - `enableUsageReporting?`: usage reporting toggle
 - `context?`: base `Context` used for evaluation
-- `defaults?`: `DefaultsCollection` fallback values
+- `defaults?`: `DefaultsCollection` fallback values, used by reads that don't name a default of their own. See [Provider Defaults](#provider-defaults)
 - `cache?`: custom cache implementation (`Cache`)
 - `preload?`: preload all flags on mount (default: `true`)
 - `refreshOnForeground?`: refresh when app returns to foreground (default: `true`)
 - `minForegroundRefreshIntervalMs?`: debounce for foreground refreshes (default: `30000`)
 - `backgroundRefreshIntervalMs?`: periodic refresh interval in ms (optional)
 - `appState?`: custom `AppState` adapter (for testing/advanced control)
-- `onError?`: preload/refresh error callback
+- `onError?`: preload/refresh error callback. It is called once for each failure. With `@zenmanage/sdk` 5.2.0 or later this includes a rules load that failed and fell back to your defaults, whether it was the preload, a read or a refresh; see [Failed loads](#failed-loads)
 
 ### `useFlag(key, defaultValue)`
 
@@ -111,13 +111,29 @@ Props:
 const { value, flag, isLoading, error, refresh } = useFlag('checkout-v2', false);
 ```
 
-### `useVariant(key, defaultVariant = 'control')`
+### Failed loads
+
+When the rules can't be loaded (the API is unreachable or answers with an error), the hooks, `FlagGate` and `withFlag` keep working: they return the default you gave them, or the [provider's `defaults`](#provider-defaults) entry, and nothing throws while rendering. Loading ends, and the failure shows in three places:
+
+- `error` on `useFlagsContext()` and on every hook is set.
+- `onError` is called once for that failure. Re-rendering, loading again or reading again doesn't call it again for the same failure; a new failure calls it again. Every failed `refresh()`, foreground refresh and interval refresh is reported.
+- A later successful load or refresh clears `error`, and makes the provider ready again if its preload had failed.
+
+Only a failed preload sets `isReady` to `false`. A load that fails later (the first read with `preload={false}`, a reload once `cacheTtl` has passed, or a refresh) sets `error` and calls `onError`, and leaves `isReady` as it was: the hooks already show your defaults, or the old rules the SDK keeps serving.
+
+Reporting a load that fell back to defaults needs `@zenmanage/sdk` 5.2.0 or later. With an older SDK the provider still reports a preload or refresh that throws.
+
+### `useVariant(key, defaultVariant?)`
+
+Without a `defaultVariant`, the default is the [provider's `defaults`](#provider-defaults) entry for the key, or `'control'` if there is none.
 
 ```tsx
 const { variant } = useVariant('checkout-flow', 'control');
 ```
 
-### `useBooleanFlag(key, defaultValue = false)`
+### `useBooleanFlag(key, defaultValue?)`
+
+Without a `defaultValue`, the default is the [provider's `defaults`](#provider-defaults) entry for the key, or `false` if there is none.
 
 ```tsx
 const { value } = useBooleanFlag('mobile-payments', false);
@@ -152,7 +168,7 @@ const { value: ranks } = useFlag<number[]>('ranking-weights', []);
 
 ### `withFlag(key, options)`
 
-Wraps a component so it renders only when the flag is on (or off, with `invert`):
+Wraps a component so it renders only when the flag is on (or off, with `invert`). Without a `defaultValue` option, the default is the [provider's `defaults`](#provider-defaults) entry for the key, or `false` if there is none.
 
 ```tsx
 const BetaCheckout = withFlag('beta-checkout', {
@@ -164,7 +180,7 @@ const BetaCheckout = withFlag('beta-checkout', {
 
 ### `FlagGate`
 
-Declarative conditional rendering:
+Declarative conditional rendering. It takes its default the same way `withFlag` does, from the `defaultValue` prop or the provider's `defaults`:
 
 ```tsx
 <FlagGate flagKey="beta-chat" loadingFallback={<Spinner />} disabledFallback={<LegacyChat />}>
@@ -173,6 +189,37 @@ Declarative conditional rendering:
 ```
 
 Background and foreground refreshes never show `loadingFallback`. Gated UI stays mounted while rules re-fetch, and its value updates once the new rules land.
+
+### Provider Defaults
+
+A default covers a flag that doesn't exist, or can't be loaded. You can name one on each read, or collect them on the provider:
+
+```tsx
+import { DefaultsCollection } from '@zenmanage/sdk';
+
+const defaults = DefaultsCollection.fromObject({
+  'checkout-flow': 'one-page',
+  'beta-chat': true,
+});
+
+<FlagsProvider environmentToken="mob_your_mobile_key_here" defaults={defaults}>
+  <App />
+</FlagsProvider>;
+```
+
+A default named on the read wins over the collection, as it does in `@zenmanage/sdk`:
+
+| Read                                     | Default for a missing flag               |
+| ---------------------------------------- | ---------------------------------------- |
+| `useFlag(key, defaultValue)`             | `defaultValue`, always                   |
+| `useVariant(key)`                        | the collection's entry, else `'control'` |
+| `useVariant(key, 'a')`                   | `'a'`                                    |
+| `useBooleanFlag(key)`                    | the collection's entry, else `false`     |
+| `FlagGate`, `withFlag` without a default | the collection's entry, else `false`     |
+| any of these with a default              | the default you gave                     |
+| `useFlagsContext().manager.single(key)`  | the collection's entry, else it throws   |
+
+An entry is read like a flag of its own type: for `useVariant`, an entry that isn't a string reads as `""`, and only a boolean `true` entry turns `useBooleanFlag`, `FlagGate` or `withFlag` on. The entries keep applying after `identify` and `clearIdentity`.
 
 ### `useFlagsContext()`
 

@@ -51,9 +51,15 @@ function useStableDefault<T extends FlagValue>(defaultValue: T): T {
   return useMemo(() => defaultValue, [signature]);
 }
 
-export function useFlag<T extends FlagValue>(
+/**
+ * `defaultValue` decides how the flag is read and what shows until it lands. With
+ * `fromCollection` it isn't sent to the SDK, so the provider's `defaults` entry answers a
+ * missing flag: the returned `flag` and usage reports then carry the entry as it is.
+ */
+function useEvaluation<T extends FlagValue>(
   key: string,
-  defaultValue: T
+  defaultValue: T,
+  fromCollection: boolean
 ): UseFlagResult<WidenFlagValue<T>> {
   const {
     manager,
@@ -61,6 +67,7 @@ export function useFlag<T extends FlagValue>(
     error: providerError,
     revision,
     refresh,
+    checkLoadError,
   } = useFlagsContext();
   const stableDefault = useStableDefault(defaultValue);
   const [resolution, setResolution] = useState<Resolution<WidenFlagValue<T>> | null>(null);
@@ -75,7 +82,7 @@ export function useFlag<T extends FlagValue>(
 
     let isCurrent = true;
 
-    manager.single(key, stableDefault).then(
+    manager.single(key, fromCollection ? undefined : stableDefault).then(
       (flag) => {
         if (isCurrent) {
           setResolution({
@@ -86,6 +93,9 @@ export function useFlag<T extends FlagValue>(
             error: null,
           });
         }
+
+        // Whatever happened to this hook, the read may have loaded the rules and failed to
+        checkLoadError(manager);
       },
       (error: unknown) => {
         if (isCurrent) {
@@ -97,13 +107,15 @@ export function useFlag<T extends FlagValue>(
             error: toError(error),
           });
         }
+
+        checkLoadError(manager);
       }
     );
 
     return () => {
       isCurrent = false;
     };
-  }, [manager, key, stableDefault, revision, providerLoading]);
+  }, [manager, key, stableDefault, fromCollection, revision, providerLoading, checkLoadError]);
 
   // A result only counts for the key and manager that produced it. After either changes, the
   // previous result is ignored (never shown for the wrong key or context) until the new one
@@ -123,8 +135,39 @@ export function useFlag<T extends FlagValue>(
   };
 }
 
-export function useVariant(key: string, defaultVariant = 'control'): UseVariantResult {
-  const result = useFlag<string>(key, defaultVariant);
+export function useFlag<T extends FlagValue>(
+  key: string,
+  defaultValue: T
+): UseFlagResult<WidenFlagValue<T>> {
+  return useEvaluation(key, defaultValue, false);
+}
+
+/**
+ * A read whose caller may name no default. A named one wins, as an inline default does in
+ * `@zenmanage/sdk`. Otherwise the provider's `defaults` entry applies, then `builtIn`.
+ */
+function useOptionalDefault<T extends boolean | string>(
+  key: string,
+  defaultValue: T | undefined,
+  builtIn: T,
+  readEntry: (entry: FlagValue) => T
+): UseFlagResult<WidenFlagValue<T>> {
+  const { defaults } = useFlagsContext();
+  const entry = defaultValue === undefined ? defaults?.get(key) : undefined;
+  const fallback = defaultValue ?? (entry === undefined ? builtIn : readEntry(entry));
+
+  return useEvaluation<T>(key, fallback, entry !== undefined);
+}
+
+/** The read behind `useBooleanFlag`, `FlagGate` and `withFlag`. Only a boolean `true` entry is on. */
+export function useGateFlag(key: string, defaultValue?: boolean): UseFlagResult<boolean> {
+  return useOptionalDefault<boolean>(key, defaultValue, false, (entry) => entry === true);
+}
+
+export function useVariant(key: string, defaultVariant?: string): UseVariantResult {
+  const result = useOptionalDefault<string>(key, defaultVariant, 'control', (entry) =>
+    typeof entry === 'string' ? entry : ''
+  );
 
   return {
     key,
@@ -136,8 +179,8 @@ export function useVariant(key: string, defaultVariant = 'control'): UseVariantR
   };
 }
 
-export function useBooleanFlag(key: string, defaultValue = false): UseFlagResult<boolean> {
-  return useFlag<boolean>(key, defaultValue);
+export function useBooleanFlag(key: string, defaultValue?: boolean): UseFlagResult<boolean> {
+  return useGateFlag(key, defaultValue);
 }
 
 export function useIdentify(): {

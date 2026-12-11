@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.3.0
+
+### Changed
+
+- A rules load that fails now shows as an error. When the API is unreachable or answers with an error, the hooks, `FlagGate` and `withFlag` still return your defaults and nothing throws while rendering, but now `error` is set on the provider and on every hook, `isReady` is `false` and `onError` is called once for that failure. A later successful load or refresh clears `error`, and makes the provider ready again if its preload had failed. This covers the preload, the first read with `preload={false}`, a reload once `cacheTtl` has passed, and refreshes (manual, foreground and interval). Only a failed preload sets `isReady` to `false`; a later failure leaves it as it was. Before, a failed load looked like an environment with no flags: `error` was `null`, `onError` wasn't called and `isReady` was `true`.
+
+  This needs `@zenmanage/sdk` 5.2.0 or later, which adds `FlagManager.getLoadError()`. With an older SDK nothing changes. If your app treats `error` as a reason to show an error screen, check it before upgrading: it is now set when the rules can't be loaded.
+
+### Fixed
+
+- `createReactNativeClient` and `FlagsProvider` now refuse a key the SDK can't use with `ConfigurationError` from `@zenmanage/sdk`, as the JavaScript SDK does. Before, they threw a plain `Error`, so `catch (error) { if (error instanceof ConfigurationError) ... }` missed it. This covers a server key (`srv_...`), a key with an unknown prefix, and a `FlagsProvider` given neither a `client` nor an `environmentToken`. The key is still refused before any request, and the messages are unchanged. `ConfigurationError` extends `Error`, so existing `catch` blocks keep working.
+- Coming to the foreground now refreshes the rules without an `appState` prop, as `refreshOnForeground` (on by default) says. The provider looked for React Native's `AppState` through `new Function`, which can't see Metro's module-scoped `require`, so in a real app it found nothing and never listened. Only an app that passed its own `appState` was refreshed. The provider now loads `AppState` from `react-native`, the peer dependency, with a dynamic `import()` that Metro resolves. A package that can't load `react-native` (Node, SSR, some unit-test setups) still imports fine and just has no foreground refresh. If you passed `appState` as a workaround, it still wins. If you never did, the app now refetches the rules each time it comes to the foreground, at most once per `minForegroundRefreshIntervalMs` (30 seconds by default), so expect that extra request.
+
+## 2.2.0
+
+### Changed
+
+- The provider's `defaults` collection now applies to `useVariant`, `useBooleanFlag`, `FlagGate` and `withFlag` when you don't give them a default of their own. Before, their built-in `'control'` and `false` always won, so the collection never reached them.
+
+  If you pass `defaults` to `FlagsProvider`, check its entries before upgrading: for a flag that doesn't exist or can't be loaded, `useVariant(key)` now gives the entry instead of `'control'`, and a `true` entry now turns `useBooleanFlag`, `FlagGate` and `withFlag` on (or off with `invert`).
+
+  `useFlag` is unchanged: the default you pass to it wins over the collection, as in `@zenmanage/sdk`. The README now says so.
+
 ## 2.1.0
 
 ### Changed

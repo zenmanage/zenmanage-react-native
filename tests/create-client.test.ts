@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ConfigurationError } from '@zenmanage/sdk';
 import type { Logger } from '@zenmanage/sdk';
 import { version as PACKAGE_VERSION } from '../package.json';
 import {
@@ -32,15 +33,29 @@ describe('createReactNativeClient', () => {
     expect(client.flags).toBeDefined();
   });
 
-  it('rejects server token', () => {
-    expect(() => createReactNativeClient({ environmentToken: 'srv_example' })).toThrow(
+  it('rejects a server token with a ConfigurationError', () => {
+    const create = () => createReactNativeClient({ environmentToken: 'srv_example' });
+
+    expect(create).toThrow(ConfigurationError);
+    expect(create).toThrow(
       'Invalid environment token for React Native runtime: server key provided. Use cli_... or mob_...'
     );
   });
 
-  it('rejects malformed token', () => {
-    expect(() => createReactNativeClient({ environmentToken: 'abc_example' })).toThrow(
-      'Invalid environment token format. Expected cli_... or mob_...'
+  it('rejects a token with an unknown prefix with a ConfigurationError', () => {
+    const create = () => createReactNativeClient({ environmentToken: 'abc_example' });
+
+    expect(create).toThrow(ConfigurationError);
+    expect(create).toThrow('Invalid environment token format. Expected cli_... or mob_...');
+  });
+
+  it('rejects an empty token with a ConfigurationError', () => {
+    expect(() => createReactNativeClient({ environmentToken: '' })).toThrow(ConfigurationError);
+  });
+
+  it('refuses a bad token before it builds a config', () => {
+    expect(() => buildReactNativeConfig({ environmentToken: 'srv_example' })).toThrow(
+      ConfigurationError
     );
   });
 
