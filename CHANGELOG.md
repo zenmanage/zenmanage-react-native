@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.5.0
+
+### Changed
+
+- Maintenance release with no SDK behavior changes. The package is now type-checked with TypeScript 7.0.2, and the tools that still need the older compiler API use TypeScript 6.0.2 instead of 5.9.3. Both are development dependencies. The package's dependencies, peer dependencies and Node.js requirement don't change, and neither do the files it ships.
+
 ## 2.4.0
 
 ### Changed
