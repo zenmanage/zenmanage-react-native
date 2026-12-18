@@ -336,12 +336,13 @@ describe('a hashed rules file through the gate and the other readers', () => {
 
   it('follows a refresh to a file hashed under another salt', async () => {
     let salt = SALT;
-    stubFiles(() =>
+    let served = 'match-1';
+    const fetchMock = stubFiles(() =>
       rulesFile(
         [
           flagPayload('salted', 'string', { string: 'fallback' }, [
             rule('context', 'equal', [{ identifier: digest('alice', salt), type: 'user' }], {
-              string: 'match',
+              string: served,
             }),
           ]),
         ],
@@ -363,14 +364,18 @@ describe('a hashed rules file through the gate and the other readers', () => {
       </Provider>
     );
 
-    await waitFor(() => expect(getByTestId('salted').textContent).toBe('match'));
+    await waitFor(() => expect(getByTestId('salted').textContent).toBe('match-1'));
+    expect(rulesFetches(fetchMock)).toBe(1);
 
-    // The API rotates the salt: the next load is hashed with the new one, and must still match
+    // The API rotates the salt and serves a different value with it: the refresh must load the
+    // new file, hashed with the new salt, and match it. The old file would still serve match-1.
     salt = OTHER_SALT;
+    served = 'match-2';
     await act(async () => {
       await refresh?.();
     });
-    await waitFor(() => expect(getByTestId('salted').textContent).toBe('match'));
+    await waitFor(() => expect(getByTestId('salted').textContent).toBe('match-2'));
+    expect(rulesFetches(fetchMock)).toBe(2);
   });
 });
 
