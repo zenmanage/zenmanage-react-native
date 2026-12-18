@@ -8,6 +8,11 @@ interface StoredValue {
 
 const DEFAULT_KEY_PREFIX = 'zenmanage';
 
+// The keys @zenmanage/sdk saves its rules under. 5.3.0 and later use the second one, so that an
+// older SDK never reads rules that list hashed identifiers; the first is what earlier versions
+// wrote, and can still be in storage after an upgrade.
+const RULES_KEYS = ['zenmanage_rules', 'zenmanage_rules_v2'];
+
 export class AsyncStorageCache implements Cache {
   private readonly storage: AsyncStorageCacheOptions['storage'];
   private readonly keyPrefix: string;
@@ -57,7 +62,7 @@ export class AsyncStorageCache implements Cache {
   }
 
   async clear(): Promise<void> {
-    await this.storage.removeItem(this.formatKey('zenmanage_rules'));
+    await Promise.all(RULES_KEYS.map((key) => this.storage.removeItem(this.formatKey(key))));
   }
 
   private formatKey(key: string): string {

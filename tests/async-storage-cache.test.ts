@@ -51,6 +51,20 @@ describe('AsyncStorageCache', () => {
     await expect(cache.get('zenmanage_rules')).resolves.toBeNull();
   });
 
+  it('clears the rules saved under the key @zenmanage/sdk 5.3.0 and later use', async () => {
+    const storage = createStorage();
+    const cache = new AsyncStorageCache({ storage, keyPrefix: 'test' });
+
+    await cache.set('zenmanage_rules_v2', 'hashed payload');
+    await cache.set('zenmanage_rules', 'payload from an older version');
+    await cache.set('other', 'kept');
+    await cache.clear();
+
+    await expect(cache.get('zenmanage_rules_v2')).resolves.toBeNull();
+    await expect(cache.get('zenmanage_rules')).resolves.toBeNull();
+    await expect(cache.get('other')).resolves.toBe('kept');
+  });
+
   it('drops malformed payloads', async () => {
     const storage = createStorage();
     storage.memory.set('test:broken', '{invalid');
