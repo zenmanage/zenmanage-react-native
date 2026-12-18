@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Changed
+
+- Rules that list hashed identifiers now match. The API can send the identifiers that context and segment rules target as SHA-256 digests with a salt, so a mobile or client key can't be used to read a list of your users' emails or IDs. Pass the identifier as it is and don't hash it yourself: `@zenmanage/sdk` hashes the context's identifier the same way before it compares, in plain JavaScript, so it works on Hermes on iOS and Android without a native module. The provider, the hooks, `FlagGate` and `withFlag` need no change, and neither does an `AsyncStorageCache`. The hashing is in `@zenmanage/sdk` 5.3.0, so this package now requires it: the `@zenmanage/sdk` peer dependency range is `^5.3.0` where it was `^4.0.0 || ^5.0.0`. Upgrade `@zenmanage/sdk` together with this package. Hashing hides the list, not the people on it: the salt travels with the rules, so anyone who already has an email or ID can check it against the file.
+
+### Fixed
+
+- `AsyncStorageCache.clear()` now also removes the rules `@zenmanage/sdk` 5.3.0 and later save under `zenmanage_rules_v2`. It removed only `zenmanage_rules`, so after the upgrade it left the saved rules in storage. Rules saved by an earlier version stay under the old key, are not read any more, and are removed by `clear()` too.
+
 ## 2.5.0
 
 ### Changed

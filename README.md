@@ -25,7 +25,7 @@ This package extends the same core runtime used by `@zenmanage/sdk` and mirrors 
 npm install @zenmanage/react-native @zenmanage/sdk react react-native
 ```
 
-This package requires `@zenmanage/sdk` 4 or 5 and Node.js 22 or later.
+This package requires `@zenmanage/sdk` 5.3.0 or later and Node.js 22 or later.
 
 Optional persistent cache dependency (recommended):
 
@@ -272,6 +272,12 @@ Use it with `FlagsProvider`:
   <App />
 </FlagsProvider>
 ```
+
+## Hashed identifiers
+
+The API can list the identifiers that rules and segments target as hashes, so a mobile or client key can't be used to read a list of your users' emails or IDs. Pass the identifier as it is, and don't hash it yourself: `@zenmanage/sdk` hashes the context's identifier the same way before it compares, so the rules match as they do without hashing. It does this in plain JavaScript, so it needs no native module and works on Hermes on iOS and Android. The provider, the hooks, `FlagGate`, `withFlag` and `AsyncStorageCache` need no change, and the saved rules keep their hashes. It needs `@zenmanage/sdk` 5.3.0 or later, which is why this package requires it.
+
+Hashing hides the list, not the people on it: the salt travels with the rules, so someone who already has an email or ID can check it against the file, and guessable identifiers (emails, sequential IDs) can be tested offline. Random IDs hold up; don't treat hashed identifiers as confidential.
 
 ## Usage Patterns
 
