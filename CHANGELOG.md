@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.6.1
+
+### Changed
+
+- Development dependency updates: `react-native` 0.89.0 to 0.89.1, `jsdom` 31.0.1 to 31.3.0, `@types/react` 19.3.3 to 19.3.4, `vite` 8.4.3 to 8.4.5 and `eslint` 10.16.0 to 10.17.0, and the `changesets/action` action 2.1.2 to 2.2.0 that publishing uses. They don't change the package's dependencies, its `react-native` peer range (`>=0.72.0`) or its built files.
+
 ## 2.6.0
 
 ### Changed
