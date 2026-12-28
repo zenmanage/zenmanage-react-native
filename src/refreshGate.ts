@@ -36,6 +36,7 @@ export class RefreshGate {
   /** The refresh that starts when `loads` have ended, shared by everyone who asks before that. */
   private next: Promise<void> | null = null;
   private stopped = false;
+  private loadedOnce = false;
 
   /** `refresh` must run its load through `run()` and report how it went. */
   constructor(
@@ -46,6 +47,11 @@ export class RefreshGate {
   /** The failure that no load has made up for yet. */
   get error(): Error | null {
     return this.failure?.error ?? null;
+  }
+
+  /** Whether a load has worked. The SDK keeps those rules when a later load fails. */
+  get hasRules(): boolean {
+    return this.loadedOnce;
   }
 
   /** Track a load, so an automatic refresh waits for its outcome instead of queueing behind it. */
@@ -80,8 +86,17 @@ export class RefreshGate {
     this.startTimer(this.waitMs);
   }
 
+  /** A preload or a read found no failure. Returns what `succeeded()` does. */
+  loaded(): boolean {
+    this.loadedOnce = true;
+
+    // With no failure to make up for, a refresh can still be on its way, so nothing else changes
+    return this.failure !== null && this.succeeded();
+  }
+
   /** A load worked. Returns whether that made up for a refresh that was put off. */
   succeeded(): boolean {
+    this.loadedOnce = true;
     const madeUp = this.retryDue;
 
     this.failure = null;
@@ -113,7 +128,8 @@ export class RefreshGate {
 
   /**
    * Refresh, or reject with the last failure during the wait. A refresh asked for while a load
-   * is running starts when that has ended, and not at all if it failed.
+   * is running starts when that has ended, and not at all if it failed. If the provider stopped
+   * in the meantime there is nothing left to refresh: the call resolves without a request.
    */
   ask(): Promise<void> {
     if (this.failure !== null && this.isWaiting()) {
@@ -132,6 +148,13 @@ export class RefreshGate {
 
     this.next = Promise.all(this.loads).then(() => {
       this.next = null;
+
+      if (this.stopped && !this.isWaiting()) {
+        // For `start()`, in case React shows the provider again
+        this.retryDue = true;
+        return undefined;
+      }
+
       return this.ask();
     });
 
@@ -145,6 +168,8 @@ export class RefreshGate {
     if (this.failure !== null && !this.failure.waited) {
       const left = this.waitMs - (Date.now() - this.failure.at);
       this.startTimer(Math.min(Math.max(left, 0), this.waitMs));
+    } else if (this.retryDue) {
+      this.trigger();
     }
   }
 

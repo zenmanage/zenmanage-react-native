@@ -178,6 +178,8 @@ export function FlagsProvider({
   const refreshManager = useCallback(
     (gate: RefreshGate, target: FlagManager): Promise<void> =>
       gate.run(async () => {
+        const reportedBefore = reportedErrorRef.current;
+
         try {
           await target.refreshRules();
         } catch (error) {
@@ -188,9 +190,17 @@ export function FlagsProvider({
           // one, so the failure is the same object when it is seen again and isn't reported twice.
           const resolvedError =
             error instanceof Error ? error : (readLoadError(target) ?? toError(error));
-          gate.failed(resolvedError, true);
-          reportedErrorRef.current = resolvedError;
-          onErrorRef.current?.(resolvedError);
+
+          // Refreshes called while another load runs share one load in the SDK, so they all get
+          // its error. If it was reported since this call started, another of them did that.
+          const isShared =
+            resolvedError === reportedErrorRef.current && resolvedError !== reportedBefore;
+          if (!isShared) {
+            gate.failed(resolvedError, true);
+            reportedErrorRef.current = resolvedError;
+            onErrorRef.current?.(resolvedError);
+          }
+
           setState((current) => ({ ...current, error: resolvedError }));
           throw resolvedError;
         }
@@ -254,7 +264,7 @@ export function FlagsProvider({
 
       // This read loaded the rules before a refresh that was put off could. That refresh isn't
       // needed any more, but the other mounted hooks still have to read the new rules.
-      if (gate.error !== null && gate.succeeded()) {
+      if (gate.loaded()) {
         setState((current) => ({ ...current, revision: current.revision + 1 }));
       }
     },
@@ -312,22 +322,27 @@ export function FlagsProvider({
         return;
       }
 
+      // After a failed load the SDK still serves the rules it had, so a new context leaves the
+      // provider ready, with its error. Without rules, or a failure, it starts over.
+      const error = gate.hasRules ? gate.error : null;
+      const isReady = error !== null;
       setState((current) =>
-        current.isLoading && !current.isReady && current.error === null
+        current.isLoading && current.isReady === isReady && current.error === error
           ? current
-          : { ...current, isLoading: true, isReady: false, error: null }
+          : { ...current, isLoading: true, isReady, error }
       );
 
       try {
         await manager.all();
         // `all()` doesn't reject when the rules can't be loaded: it serves the defaults and the
         // SDK keeps the failure. Loading still ends, and hooks read their defaults, but the
-        // provider is not ready and carries the error, as for a preload that throws.
+        // provider carries the error and is not ready, unless the SDK has rules from an earlier
+        // load, as for a preload that throws.
         const loadError = readLoadError(manager);
         if (loadError) {
           gate.failed(loadError);
-        } else if (gate.error !== null) {
-          gate.succeeded();
+        } else {
+          gate.loaded();
         }
 
         if (!isDisposed) {
@@ -336,7 +351,7 @@ export function FlagsProvider({
             setState((current) => ({
               ...current,
               isLoading: false,
-              isReady: false,
+              isReady: gate.hasRules,
               error: loadError,
             }));
           } else {
@@ -353,7 +368,7 @@ export function FlagsProvider({
           setState((current) => ({
             ...current,
             isLoading: false,
-            isReady: false,
+            isReady: gate.hasRules,
             error: resolvedError,
           }));
         }

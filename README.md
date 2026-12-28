@@ -116,10 +116,10 @@ const { value, flag, isLoading, error, refresh } = useFlag('checkout-v2', false)
 When the rules can't be loaded (the API is unreachable or answers with an error), the hooks, `FlagGate` and `withFlag` keep working: they return the default you gave them, or the [provider's `defaults`](#provider-defaults) entry, and nothing throws while rendering. Loading ends, and the failure shows in three places:
 
 - `error` on `useFlagsContext()` and on every hook is set.
-- `onError` is called once for that failure. Re-rendering, loading again or reading again doesn't call it again for the same failure; a new failure calls it again. Every refresh that asks the API and fails is reported.
+- `onError` is called once for that failure. Re-rendering, loading again or reading again doesn't call it again for the same failure; a new failure calls it again, and refreshes that shared a load report it once. Every refresh that asks the API and fails is reported.
 - A later successful load or refresh clears `error`, and makes the provider ready again if its preload had failed.
 
-Only a failed preload sets `isReady` to `false`. A load that fails later (the first read with `preload={false}`, a reload once `cacheTtl` has passed, or a refresh) sets `error` and calls `onError`, and leaves `isReady` as it was: the hooks already show your defaults, or the old rules the SDK keeps serving.
+Only a failed first load, by the preload, leaves `isReady` at `false`. After a load has worked, the provider stays ready when a later one fails, also when you change the context during an outage. A load that fails later (the first read with `preload={false}`, a reload once `cacheTtl` has passed, or a refresh) sets `error` and calls `onError`, and leaves `isReady` as it was: the hooks already show your defaults, or the old rules the SDK keeps serving.
 
 ### Refreshes after a failed load
 

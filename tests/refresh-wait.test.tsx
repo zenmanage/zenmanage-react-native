@@ -22,6 +22,8 @@ type State = ReturnType<typeof useFlagsContext>;
 const api = { down: false, value: 'one', requests: 0, rulesFiles: 0 };
 
 let state: State;
+/** `isReady` on each render, so a value that only shows for a moment is seen too. */
+const ready: boolean[] = [];
 let byHook: ReturnType<typeof useIdentify>;
 let emit: (appState: string) => void;
 
@@ -34,6 +36,7 @@ const appState: AppStateLike = {
 
 function Probe(): JSX.Element {
   state = useFlagsContext();
+  ready.push(state.isReady);
   byHook = useIdentify();
 
   return <span data-testid="value">{useFlag('feature', 'fallback').value}</span>;
@@ -67,6 +70,14 @@ const rejection = (promise: Promise<void>): Promise<unknown> =>
     () => undefined,
     (error: unknown) => error
   );
+
+const inActivity = (mode: 'visible' | 'hidden') => (
+  <Activity mode={mode}>
+    <FlagsProvider environmentToken="mob_example" enableUsageReporting={false} appState={appState}>
+      <Probe />
+    </FlagsProvider>
+  </Activity>
+);
 
 async function mount(props: Partial<FlagsProviderProps> = {}) {
   const onError = vi.fn();
@@ -107,6 +118,32 @@ async function mountInOutage(props: Partial<FlagsProviderProps> = {}) {
 
   return view;
 }
+
+/** A provider whose first load failed, with a refresh put off until the wait is over. */
+async function mountWithFailedLoad(props: Partial<FlagsProviderProps> = {}) {
+  api.down = true;
+  const view = await mount(props);
+  expect(api.requests).toBe(ONE_LOAD);
+  expect(await requestsDuring(() => emit('active'))).toBe(0);
+
+  return view;
+}
+
+/** Checks that a refresh that was put off runs `ms` after the first load failed, not sooner. */
+async function expectWait(ms: number): Promise<void> {
+  // `requestsDuring` has let 300 ms of it pass
+  await pass(ms - 301);
+  expect(api.requests).toBe(ONE_LOAD);
+  await pass(1);
+  expect(api.requests).toBeGreaterThan(ONE_LOAD);
+}
+
+const clientWithTtl = (cacheTtl: number) =>
+  createReactNativeClient({
+    environmentToken: 'mob_example',
+    cacheTtl,
+    enableUsageReporting: false,
+  });
 
 function recover(): void {
   api.down = false;
@@ -422,31 +459,105 @@ describe('explicit refresh during the wait', () => {
   });
 });
 
-describe('which failures start the wait', () => {
-  it('a failed preload', async () => {
-    api.down = true;
+describe('explicit refreshes at once', () => {
+  it('reports each failed load once, however many calls shared it', async () => {
     const view = await mount();
-    expect(api.requests).toBe(ONE_LOAD);
+    api.down = true;
 
-    expect(await requestsDuring(() => emit('active'))).toBe(0);
+    const errors: unknown[] = [];
+    expect(
+      await requestsDuring(async () => {
+        for (let call = 0; call < 3; call++) {
+          void rejection(state.refresh()).then((error) => errors.push(error));
+          void rejection(state.identify(Context.single('user', 'alice'), { refresh: true })).then(
+            (error) => errors.push(error)
+          );
+        }
+        await vi.advanceTimersByTimeAsync(300);
+      })
+    ).toBe(2 * ONE_LOAD);
+
+    // The first call has a load of its own, and the SDK gives the other five one after it
+    expect(errors).toHaveLength(6);
+    expect(new Set(errors).size).toBe(2);
+    expect(view.onError.mock.calls.map(([error]) => error as unknown)).toEqual([
+      ...new Set(errors),
+    ]);
+  });
+
+  it('makes two loads when the API works', async () => {
+    await mount();
+
+    await act(async () => {
+      await Promise.all([1, 2, 3, 4, 5].map(() => state.refresh()));
+    });
+
+    expect(api.rulesFiles).toBe(3);
+  });
+});
+
+describe('isReady when the context changes after a failed load', () => {
+  it.each([
+    ['identify()', () => rejection(state.identify(Context.single('user', 'alice')))],
+    [
+      'identify() after the wait',
+      async () => {
+        await vi.advanceTimersByTimeAsync(WAIT);
+        void rejection(state.identify(Context.single('user', 'alice')));
+      },
+    ],
+  ])('stays true with %s while the SDK still has rules', async (_name, change) => {
+    const view = await mountInOutage();
+    ready.length = 0;
+
+    await requestsDuring(change);
+
+    expect(state.currentContext?.getIdentifier()).toBe('alice');
+    expect(ready.length).toBeGreaterThan(0);
+    expect(ready).not.toContain(false);
+    expect(state.error).toBe(state.manager.getLoadError());
+    expect(state.isLoading).toBe(false);
+    expect(view.value()).toBe('one');
+  });
+
+  it('is true again when the reload for the new context is the load that fails', async () => {
+    const view = await mount({ cacheTtl: 5 });
+    await pass(5_001);
+    api.down = true;
+
+    await view.rerender({ cacheTtl: 5, context: Context.single('user', 'alice') });
+    await settle();
+
+    expect(state.error).toBe(state.manager.getLoadError());
+    expect(state.error).not.toBeNull();
+    expect(state.isReady).toBe(true);
+    expect(view.value()).toBe('one');
+  });
+
+  it('stays false when no load has worked yet', async () => {
+    await mountWithFailedLoad();
+    ready.length = 0;
+
+    await requestsDuring(() => rejection(state.identify(Context.single('user', 'alice'))));
+
+    expect(ready).not.toContain(true);
+    expect(state.isLoading).toBe(false);
+    expect(state.error).not.toBeNull();
+  });
+});
+
+describe('which failures start the wait', () => {
+  it.each([
+    ['preload', true],
+    ["hook's read", false],
+  ])('a failed %s', async (_name, preload) => {
+    const view = await mountWithFailedLoad({ preload });
 
     recover();
     await pass(WAIT);
     expect(view.value()).toBe('two');
     expect(state.isReady).toBe(true);
     expect(view.onError).toHaveBeenCalledTimes(1);
-  });
-
-  it("a hook's failed read", async () => {
-    api.down = true;
-    const view = await mount({ preload: false });
-    expect(api.requests).toBe(ONE_LOAD);
-
-    expect(await requestsDuring(() => emit('active'))).toBe(0);
-
-    recover();
-    await pass(WAIT);
-    expect(view.value()).toBe('two');
   });
 
   it.each([
@@ -534,44 +645,34 @@ describe('several refreshes at once', () => {
 });
 
 describe('the length of the wait', () => {
-  it('is cacheTtl when that is shorter than 30 seconds', async () => {
-    api.down = true;
-    const view = await mount({ cacheTtl: 5 });
-    await foreground();
-    expect(api.requests).toBe(ONE_LOAD);
+  it.each<[string, number, () => Partial<FlagsProviderProps>]>([
+    ['cacheTtl when that is shorter than 30 seconds', 5_000, () => ({ cacheTtl: 5 })],
+    ['30 seconds when cacheTtl is longer', WAIT, () => ({ cacheTtl: 600 })],
+    [
+      '30 seconds with a client, whose cacheTtl the provider cannot see',
+      WAIT,
+      () => ({ client: clientWithTtl(600), cacheTtl: 5 }),
+    ],
+  ])('is %s', async (_name, wait, props) => {
+    await mountWithFailedLoad(props());
 
-    recover();
-    await pass(4_999);
-    expect(api.rulesFiles).toBe(0);
-    await pass(1);
-    expect(view.value()).toBe('two');
+    await expectWait(wait);
   });
 
-  it('is 30 seconds when cacheTtl is longer', async () => {
-    api.down = true;
-    await mount({ cacheTtl: 600 });
-    await foreground();
+  it("leaves a client's own shorter wait to the SDK, whose reads may ask when that is over", async () => {
+    await mountWithFailedLoad({ client: clientWithTtl(5) });
+    const identify = (id: string) => () =>
+      void rejection(state.identify(Context.single('user', id)));
 
-    await pass(WAIT - 1);
-    expect(api.requests).toBe(ONE_LOAD);
-    await pass(1);
-    expect(api.requests).toBeGreaterThan(ONE_LOAD);
-  });
+    // Inside the SDK's 5 seconds nothing asks, the preload for the new context included
+    expect(await requestsDuring(identify('alice'))).toBe(0);
 
-  it('is 30 seconds with a client, whose cacheTtl the provider cannot see', async () => {
-    api.down = true;
-    const client = createReactNativeClient({
-      environmentToken: 'mob_example',
-      cacheTtl: 600,
-      enableUsageReporting: false,
-    });
-    await mount({ client, cacheTtl: 5 });
-    await foreground();
+    // After them the SDK lets that preload ask: one load, and none from identify() itself
+    await pass(5_000);
+    expect(await requestsDuring(identify('bob'))).toBe(ONE_LOAD);
 
-    await pass(WAIT - 1);
-    expect(api.requests).toBe(ONE_LOAD);
-    await pass(1);
-    expect(api.requests).toBeGreaterThan(ONE_LOAD);
+    // Which is a new failure, so the SDK waits again
+    expect(await requestsDuring(identify('carol'))).toBe(0);
   });
 
   it('is not longer when the clock is set back', async () => {
@@ -627,33 +728,73 @@ describe('a refresh that was put off', () => {
     expect(await requestsDuring(() => vi.advanceTimersByTimeAsync(5 * WAIT))).toBe(0);
   });
 
+  it('runs when React shows the provider again, if its turn came while hidden', async () => {
+    const view = render(inActivity('visible'));
+    await settle();
+
+    let endRead: () => void = () => undefined;
+    await act(async () => {
+      state.trackRead?.(new Promise<void>((resolve) => (endRead = resolve)));
+      emit('active');
+    });
+    await act(async () => view.rerender(inActivity('hidden')));
+    await act(async () => endRead());
+    expect(api.rulesFiles).toBe(1);
+
+    await act(async () => view.rerender(inActivity('visible')));
+    expect(api.rulesFiles).toBe(2);
+  });
+
   it('keeps the rest of its wait when React hides the provider and shows it again', async () => {
-    const element = (mode: 'visible' | 'hidden') => (
-      <Activity mode={mode}>
-        <FlagsProvider
-          environmentToken="mob_example"
-          enableUsageReporting={false}
-          appState={appState}
-        >
-          <Probe />
-        </FlagsProvider>
-      </Activity>
-    );
     api.down = true;
-    const view = render(element('visible'));
+    const view = render(inActivity('visible'));
     await settle();
     await foreground();
 
-    await act(async () => view.rerender(element('hidden')));
+    await act(async () => view.rerender(inActivity('hidden')));
     expect(vi.getTimerCount()).toBe(0);
     await pass(10_000);
-    await act(async () => view.rerender(element('visible')));
+    await act(async () => view.rerender(inActivity('visible')));
     recover();
 
     await pass(WAIT - 10_001);
     expect(api.rulesFiles).toBe(0);
     await pass(1);
     expect(api.rulesFiles).toBe(1);
+  });
+
+  it.each([
+    ['unmounted', true],
+    ['got another client', false],
+  ])('does not run once the load before it ends when the provider %s', async (_name, unmounts) => {
+    const client = clientWithTtl(600);
+    const flags = client.flags();
+    const refreshes = vi.spyOn(Object.getPrototypeOf(flags) as typeof flags, 'refreshRules');
+    const view = await mount({ client });
+
+    // identify() waits for this read of the rules, then has a refresh of its own
+    let result: unknown = 'pending';
+    let endRead: () => void = () => undefined;
+    await act(async () => {
+      state.trackRead?.(new Promise<void>((resolve) => (endRead = resolve)));
+      void rejection(state.identify(Context.single('user', 'alice'))).then(
+        (error) => (result = error)
+      );
+      emit('active');
+    });
+
+    if (unmounts) {
+      view.unmount();
+    } else {
+      await view.rerender({ client: clientWithTtl(600) });
+    }
+    await act(async () => endRead());
+    await settle();
+
+    expect(refreshes).not.toHaveBeenCalled();
+    // The context changed and there is nothing left to refresh, so the call just ends
+    expect(result).toBeUndefined();
+    refreshes.mockRestore();
   });
 
   it('leaves no timer when the load fails after the provider unmounted', async () => {

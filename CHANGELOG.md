@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - With `preload={false}`, a new context no longer clears `error` while the last load is still a failed one. (ZEN-2339)
+- A new context no longer sets `isReady` to `false`, or clears `error`, after a refresh that failed. The SDK still serves the rules it had, so the provider stays ready. If no load has worked yet, `isReady` is still `false`. (ZEN-2339)
+- `onError` is now called once when several `refresh()` calls, or `identify()` and `clearIdentity()` calls with `{ refresh: true }`, share a load that fails. Before, each call reported it. (ZEN-2339)
 - A device clock that is set back no longer stops foreground refreshes until it catches up. (ZEN-2339)
 
 ## 2.6.1
