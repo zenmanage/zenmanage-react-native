@@ -382,7 +382,9 @@ describe('FlagsProvider load error reporting for refreshes', () => {
   it('reports a failed foreground refresh once', async () => {
     const manager = createFailingManager(null);
     manager.refreshRules = vi.fn(async () => {
-      throw new Error('foreground refresh failed');
+      // Like the SDK, keep the failure: a hook's read that ends now must not see a load that worked
+      manager.state.loadError = new Error('foreground refresh failed');
+      throw manager.state.loadError;
     });
     let toForeground: (state: string) => void = () => undefined;
     const appState: AppStateLike = {
