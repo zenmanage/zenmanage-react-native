@@ -68,6 +68,7 @@ function useEvaluation<T extends FlagValue>(
     revision,
     refresh,
     checkLoadError,
+    trackRead,
   } = useFlagsContext();
   const stableDefault = useStableDefault(defaultValue);
   const [resolution, setResolution] = useState<Resolution<WidenFlagValue<T>> | null>(null);
@@ -82,7 +83,7 @@ function useEvaluation<T extends FlagValue>(
 
     let isCurrent = true;
 
-    manager.single(key, fromCollection ? undefined : stableDefault).then(
+    const read = manager.single(key, fromCollection ? undefined : stableDefault).then(
       (flag) => {
         if (isCurrent) {
           setResolution({
@@ -111,11 +112,21 @@ function useEvaluation<T extends FlagValue>(
         checkLoadError(manager);
       }
     );
+    trackRead?.(read);
 
     return () => {
       isCurrent = false;
     };
-  }, [manager, key, stableDefault, fromCollection, revision, providerLoading, checkLoadError]);
+  }, [
+    manager,
+    key,
+    stableDefault,
+    fromCollection,
+    revision,
+    providerLoading,
+    checkLoadError,
+    trackRead,
+  ]);
 
   // A result only counts for the key and manager that produced it. After either changes, the
   // previous result is ignored (never shown for the wrong key or context) until the new one
@@ -191,14 +202,14 @@ export function useIdentify(): {
   const { identify, clearIdentity, currentContext } = useFlagsContext();
 
   const identifyWithDefaults = useCallback(
-    async (context: Context, refresh = true): Promise<void> => {
+    async (context: Context, refresh?: boolean): Promise<void> => {
       await identify(context, { refresh });
     },
     [identify]
   );
 
   const clearWithDefaults = useCallback(
-    async (refresh = true): Promise<void> => {
+    async (refresh?: boolean): Promise<void> => {
       await clearIdentity({ refresh });
     },
     [clearIdentity]

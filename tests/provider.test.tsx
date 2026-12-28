@@ -218,7 +218,7 @@ describe('FlagsProvider', () => {
     );
 
     await act(async () => {
-      vi.advanceTimersByTime(15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
     });
 
     expect(manager.refreshRules).toHaveBeenCalledTimes(3);

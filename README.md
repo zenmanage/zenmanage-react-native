@@ -25,7 +25,7 @@ This package extends the same core runtime used by `@zenmanage/sdk` and mirrors 
 npm install @zenmanage/react-native @zenmanage/sdk react react-native
 ```
 
-This package requires `@zenmanage/sdk` 5.3.0 or later and Node.js 22 or later.
+This package requires `@zenmanage/sdk` 5.4.0 or later and Node.js 22 or later.
 
 Optional persistent cache dependency (recommended):
 
@@ -99,11 +99,11 @@ Props:
 - `defaults?`: `DefaultsCollection` fallback values, used by reads that don't name a default of their own. See [Provider Defaults](#provider-defaults)
 - `cache?`: custom cache implementation (`Cache`)
 - `preload?`: preload all flags on mount (default: `true`)
-- `refreshOnForeground?`: refresh when app returns to foreground (default: `true`)
+- `refreshOnForeground?`: refresh when app returns to foreground (default: `true`). After a failed load it waits first; see [Refreshes after a failed load](#refreshes-after-a-failed-load)
 - `minForegroundRefreshIntervalMs?`: debounce for foreground refreshes (default: `30000`)
-- `backgroundRefreshIntervalMs?`: periodic refresh interval in ms (optional)
+- `backgroundRefreshIntervalMs?`: periodic refresh interval in ms (optional). It waits after a failed load too
 - `appState?`: custom `AppState` adapter (for testing/advanced control)
-- `onError?`: preload/refresh error callback. It is called once for each failure. With `@zenmanage/sdk` 5.2.0 or later this includes a rules load that failed and fell back to your defaults, whether it was the preload, a read or a refresh; see [Failed loads](#failed-loads)
+- `onError?`: preload/refresh error callback. It is called once for each failure. This includes a rules load that failed and fell back to your defaults, whether it was the preload, a read or a refresh; see [Failed loads](#failed-loads)
 
 ### `useFlag(key, defaultValue)`
 
@@ -116,12 +116,23 @@ const { value, flag, isLoading, error, refresh } = useFlag('checkout-v2', false)
 When the rules can't be loaded (the API is unreachable or answers with an error), the hooks, `FlagGate` and `withFlag` keep working: they return the default you gave them, or the [provider's `defaults`](#provider-defaults) entry, and nothing throws while rendering. Loading ends, and the failure shows in three places:
 
 - `error` on `useFlagsContext()` and on every hook is set.
-- `onError` is called once for that failure. Re-rendering, loading again or reading again doesn't call it again for the same failure; a new failure calls it again. Every failed `refresh()`, foreground refresh and interval refresh is reported.
+- `onError` is called once for that failure. Re-rendering, loading again or reading again doesn't call it again for the same failure; a new failure calls it again, and refreshes that shared a load report it once. Every refresh that asks the API and fails is reported.
 - A later successful load or refresh clears `error`, and makes the provider ready again if its preload had failed.
 
-Only a failed preload sets `isReady` to `false`. A load that fails later (the first read with `preload={false}`, a reload once `cacheTtl` has passed, or a refresh) sets `error` and calls `onError`, and leaves `isReady` as it was: the hooks already show your defaults, or the old rules the SDK keeps serving.
+Only a failed first load, by the preload, leaves `isReady` at `false`. After a load has worked, the provider stays ready when a later one fails, also when you change the context during an outage. A load that fails later (the first read with `preload={false}`, a reload once `cacheTtl` has passed, or a refresh) sets `error` and calls `onError`, and leaves `isReady` as it was: the hooks already show your defaults, or the old rules the SDK keeps serving.
 
-Reporting a load that fell back to defaults needs `@zenmanage/sdk` 5.2.0 or later. With an older SDK the provider still reports a preload or refresh that throws.
+### Refreshes after a failed load
+
+After a failed load (the preload, a read or a refresh), the provider waits 30 seconds before it asks the API again, or `cacheTtl` if that is shorter. With a `client` prop the wait is always 30 seconds, because the provider can't see that client's `cacheTtl`. What happens during the wait depends on who asks:
+
+| During the wait                                         | What happens                                                                            |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| the app comes to the foreground, or the interval passes | no request now, and one refresh when the wait is over                                   |
+| `identify(context)`, `clearIdentity()`                  | the context changes, the call rejects with the last error, and the same refresh follows |
+| `identify(context, { refresh: false })`                 | the context changes, with no refresh                                                    |
+| `refresh()`, `identify(context, { refresh: true })`     | asks the API at once                                                                    |
+
+However many of them come during the wait, there is one refresh at the end of it. If a load works before that, it isn't needed and doesn't run. `minForegroundRefreshIntervalMs` doesn't hold it back.
 
 ### `useVariant(key, defaultVariant?)`
 
@@ -238,6 +249,8 @@ await identify(Context.single('user', 'user-123')); // refreshes by default
 await clearIdentity(); // clears context and refreshes by default
 ```
 
+Both reject when the refresh fails, so handle the error if you wait for them. The context has changed either way. Shortly after a failed load they reject without asking the API; pass `true` as the last argument (`identify(context, true)`, `clearIdentity(true)`) to ask at once, or `false` to skip the refresh. On `useFlagsContext()` the same choice is an option: `identify(context, { refresh: true })`. See [Refreshes after a failed load](#refreshes-after-a-failed-load).
+
 ### `createReactNativeClient(options)`
 
 Programmatic client creation for advanced setups.
@@ -275,7 +288,7 @@ Use it with `FlagsProvider`:
 
 ## Hashed identifiers
 
-The API can list the identifiers that rules and segments target as hashes, so a mobile or client key can't be used to read a list of your users' emails or IDs. Pass the identifier as it is, and don't hash it yourself: `@zenmanage/sdk` hashes the context's identifier the same way before it compares, so the rules match as they do without hashing. It does this in plain JavaScript, so it needs no native module and works on Hermes on iOS and Android. The provider, the hooks, `FlagGate`, `withFlag` and `AsyncStorageCache` need no change, and the saved rules keep their hashes. It needs `@zenmanage/sdk` 5.3.0 or later, which is why this package requires it.
+The API can list the identifiers that rules and segments target as hashes, so a mobile or client key can't be used to read a list of your users' emails or IDs. Pass the identifier as it is, and don't hash it yourself: `@zenmanage/sdk` hashes the context's identifier the same way before it compares, so the rules match as they do without hashing. It does this in plain JavaScript, so it needs no native module and works on Hermes on iOS and Android. The provider, the hooks, `FlagGate`, `withFlag` and `AsyncStorageCache` need no change, and the saved rules keep their hashes.
 
 Hashing hides the list, not the people on it: the salt travels with the rules, so someone who already has an email or ID can check it against the file, and guessable identifiers (emails, sequential IDs) can be tested offline. Random IDs hold up; don't treat hashed identifiers as confidential.
 
