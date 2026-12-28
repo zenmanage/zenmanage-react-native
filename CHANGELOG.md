@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Changed
+
+- Foreground refreshes and interval refreshes now wait after a failed load. For 30 seconds, or `cacheTtl` if that is shorter, they make no request, and the provider refreshes once when the wait is over. Before, each of them made 3 more requests while the API was down, and called `onError` again. The wait follows any failed load: the preload, a hook's read or a refresh. With a `client` prop it is always 30 seconds. `refresh()` still asks the API at once. (ZEN-2339)
+- `identify()` and `clearIdentity()` respect the same wait. The context still changes at once. During the wait they make no request and reject with the error of the failed load, without calling `onError` again, and the refresh at the end of the wait still happens. To ask the API at once, pass `{ refresh: true }`, or `true` with `useIdentify()`. Before, that was the same as passing nothing. (ZEN-2339)
+- Refreshes that come together now share a load. A foreground or interval refresh that comes while a refresh is running doesn't start another one after it, unless the running one fails: then one follows after the wait. `identify()` and `clearIdentity()` calls that come during a load share one refresh, which starts when that load ends, and reject if the load failed. (ZEN-2339)
+- A new context no longer restarts the `backgroundRefreshIntervalMs` interval. (ZEN-2339)
+- This package now requires `@zenmanage/sdk` 5.4.0: the peer dependency range is `^5.4.0` where it was `^5.3.0`. That version keeps the rules it has when a refresh fails, and runs one load at a time. Upgrade `@zenmanage/sdk` together with this package. (ZEN-2339)
+
+### Fixed
+
+- With `preload={false}`, a new context no longer clears `error` while the last load is still a failed one. (ZEN-2339)
+- A device clock that is set back no longer stops foreground refreshes until it catches up. (ZEN-2339)
+
 ## 2.6.1
 
 ### Changed

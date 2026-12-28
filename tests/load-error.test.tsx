@@ -10,7 +10,7 @@ import { createMockClient, createMockManager, type MockManager } from './test-ut
 
 /**
  * `all()` and `single()` don't reject when the rules can't be loaded: they serve defaults, and
- * `@zenmanage/sdk` 5.2.0 keeps the failure for `getLoadError()`. The provider reads it after a
+ * `@zenmanage/sdk` keeps the failure for `getLoadError()`. The provider reads it after a
  * preload so a failed load shows as `error` and `onError`.
  */
 
@@ -205,7 +205,7 @@ describe('FlagsProvider load error reporting', () => {
     expect(view.onError).not.toHaveBeenCalled();
   });
 
-  it('reports nothing with an SDK that has no getLoadError (4.x to 5.1)', async () => {
+  it('reports nothing with a custom manager that has no getLoadError', async () => {
     const manager = createMockManager();
     expect(manager.getLoadError).toBeUndefined();
     const view = renderProvider(manager);
@@ -286,7 +286,7 @@ describe('FlagsProvider load error reporting after the preload', () => {
     expect(view.onError).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the error of a failed preload when the SDK has no getLoadError and a read succeeds', async () => {
+  it('keeps the error of a failed preload when a custom manager has no getLoadError and a read succeeds', async () => {
     const manager = createMockManager();
     manager.all = vi.fn(async () => {
       throw new Error('network issue');
@@ -377,28 +377,6 @@ describe('FlagsProvider load error reporting for refreshes', () => {
     await expectError(view, 'boom');
     expect(view.onError).toHaveBeenCalledTimes(1);
     expect(view.onError).toHaveBeenCalledWith(wrapped);
-  });
-
-  it('reports a refresh that returns while the SDK still holds a failure, once', async () => {
-    const manager = createFailingManager(null);
-    const heldFailure = new Error('a newer load failed');
-    manager.refreshRules = vi.fn(async () => {
-      manager.state.loadError = heldFailure;
-    });
-    const view = renderProvider(manager);
-    await expectReadyWithoutError(view);
-    const revisionBefore = latest.revision;
-
-    await act(async () => {
-      await latest.refresh();
-      await latest.refresh();
-    });
-
-    await expectError(view, 'a newer load failed');
-    expect(view.onError).toHaveBeenCalledTimes(1);
-    expect(view.onError).toHaveBeenCalledWith(heldFailure);
-    expect(view.getByTestId('ready').textContent).toBe('true');
-    expect(latest.revision).toBeGreaterThan(revisionBefore);
   });
 
   it('reports a failed foreground refresh once', async () => {

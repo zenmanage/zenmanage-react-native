@@ -50,6 +50,13 @@ export interface CreateReactNativeClientOptions {
 }
 
 export interface IdentifyOptions {
+  /**
+   * Whether to refresh the rules after the context has changed. By default they are refreshed,
+   * except shortly after a load that failed: for 30 seconds, or `cacheTtl` if that is shorter,
+   * the call makes no request and rejects with that failure, and the provider refreshes once
+   * when the wait is over. `true` asks the API at once, whatever happened before. `false`
+   * changes the context without a refresh.
+   */
   refresh?: boolean;
 }
 
@@ -97,6 +104,13 @@ export interface FlagsContextValue {
    * @internal
    */
   checkLoadError: (manager: FlagManager) => void;
+  /**
+   * Used by the hooks to tell the provider about a read that is running, since it may be loading
+   * the rules. Not part of the public API.
+   *
+   * @internal
+   */
+  trackRead?: (read: Promise<void>) => void;
 }
 
 export interface UseFlagResult<T extends FlagValue> {

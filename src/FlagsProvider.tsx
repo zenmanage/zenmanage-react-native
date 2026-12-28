@@ -3,6 +3,7 @@ import { ConfigurationError } from '@zenmanage/sdk';
 import type { Context, DefaultsCollection, FlagManager, Zenmanage } from '@zenmanage/sdk';
 import { FlagsContext } from './context';
 import { createReactNativeClient } from './createClient';
+import { RefreshGate, retryWaitMs } from './refreshGate';
 import type { AppStateLike, FlagsProviderProps, IdentifyOptions } from './types';
 
 interface ProviderState {
@@ -35,8 +36,8 @@ function toError(error: unknown): Error {
 
 /**
  * Why the SDK's last rules load failed, or `null`. `all()` and `single()` serve defaults when
- * the rules can't be loaded, so this is the only way to see the failure. `getLoadError()` is
- * new in `@zenmanage/sdk` 5.2.0; an older SDK in the peer range has none and reports nothing.
+ * the rules can't be loaded, so this is the only way to see the failure. A `client` that isn't
+ * the SDK's own, such as a mock in an app's tests, may have no `getLoadError()`.
  */
 function readLoadError(manager: FlagManager): Error | null {
   const read = (manager as Partial<Pick<FlagManager, 'getLoadError'>>).getLoadError;
@@ -170,51 +171,58 @@ export function FlagsProvider({
     return applyContextAndDefaults(resolvedClient, currentContext, stableDefaults);
   }, [resolvedClient, currentContext, stableDefaults]);
 
-  // Re-fetches rules for `target`. A background refresh deliberately doesn't set `isLoading`:
-  // hooks keep serving their last value while rules re-fetch, so gated UI doesn't unmount and
-  // remount on every foreground or interval refresh. A successful refresh bumps `revision`,
-  // which is what makes mounted hooks re-evaluate against the new rules.
+  // Re-fetches rules for `target`, at once. A refresh deliberately doesn't set `isLoading`: hooks
+  // keep serving their last value while rules re-fetch, so gated UI doesn't unmount and remount
+  // on every foreground or interval refresh. A successful refresh bumps `revision`, which is
+  // what makes mounted hooks re-evaluate against the new rules.
   const refreshManager = useCallback(
-    async (target: FlagManager): Promise<void> => {
-      try {
-        await target.refreshRules();
-      } catch (error) {
-        // Every failed attempt is reported, even when a custom API client or cache rethrows the
-        // same Error instance: a refresh is an attempt of its own, not a second sight of an
-        // earlier failure. The SDK keeps this error too, so later reads of it are deduplicated.
-        // A value that isn't an Error is wrapped by the SDK, which keeps its wrapper. Use that
-        // one, so the failure is the same object when it is seen again and isn't reported twice.
-        const resolvedError =
-          error instanceof Error ? error : (readLoadError(target) ?? toError(error));
-        reportedErrorRef.current = resolvedError;
-        onErrorRef.current?.(resolvedError);
-        setState((current) => ({ ...current, error: resolvedError }));
-        throw resolvedError;
-      }
+    (gate: RefreshGate, target: FlagManager): Promise<void> =>
+      gate.run(async () => {
+        try {
+          await target.refreshRules();
+        } catch (error) {
+          // Every failed attempt is reported, even when a custom API client or cache rethrows the
+          // same Error instance: a refresh is an attempt of its own, not a second sight of an
+          // earlier failure. The SDK keeps this error too, so later reads of it are deduplicated.
+          // A value that isn't an Error is wrapped by the SDK, which keeps its wrapper. Use that
+          // one, so the failure is the same object when it is seen again and isn't reported twice.
+          const resolvedError =
+            error instanceof Error ? error : (readLoadError(target) ?? toError(error));
+          gate.failed(resolvedError, true);
+          reportedErrorRef.current = resolvedError;
+          onErrorRef.current?.(resolvedError);
+          setState((current) => ({ ...current, error: resolvedError }));
+          throw resolvedError;
+        }
 
-      // `refreshRules()` returned, but the SDK may still hold a failure: a refresh that a newer
-      // load replaced returns without rules of its own. Treat that as the failure it is.
-      const loadError = readLoadError(target);
-      if (loadError) {
-        reportError(loadError);
+        gate.succeeded();
+        reportedErrorRef.current = null;
         setState((current) => ({
           ...current,
-          error: loadError,
+          isReady: true,
+          error: null,
           revision: current.revision + 1,
         }));
-        return;
-      }
-
-      reportedErrorRef.current = null;
-      setState((current) => ({
-        ...current,
-        isReady: true,
-        error: null,
-        revision: current.revision + 1,
-      }));
-    },
-    [reportError]
+      }, true),
+    []
   );
+
+  // Every refresh except an explicit one goes through the gate, which keeps them from asking the
+  // API again right after a failed load. The rules are shared by every copy of the client's
+  // manager, so it doesn't matter which one refreshes, and a new context keeps the same gate.
+  const waitMs = retryWaitMs(client ? undefined : cacheTtl);
+  const gate = useMemo(
+    () => new RefreshGate(waitMs, (self) => refreshManager(self, resolvedClient.flags())),
+    [waitMs, resolvedClient, refreshManager]
+  );
+
+  useEffect(() => {
+    gate.start();
+
+    return () => {
+      gate.stop();
+    };
+  }, [gate]);
 
   // Reads made after the preload (a hook's `single()`, or the first read with `preload={false}`)
   // load the rules too: lazily the first time, and again once `cacheTtl` has passed. A failed
@@ -226,6 +234,7 @@ export function FlagsProvider({
       const loadError = readLoadError(target);
 
       if (loadError) {
+        gate.failed(loadError);
         reportError(loadError);
         setState((current) =>
           current.error === loadError ? current : { ...current, error: loadError }
@@ -242,32 +251,50 @@ export function FlagsProvider({
       setState((current) =>
         current.error === null ? current : { ...current, isReady: true, error: null }
       );
+
+      // This read loaded the rules before a refresh that was put off could. That refresh isn't
+      // needed any more, but the other mounted hooks still have to read the new rules.
+      if (gate.error !== null && gate.succeeded()) {
+        setState((current) => ({ ...current, revision: current.revision + 1 }));
+      }
     },
-    [reportError]
+    [gate, reportError]
+  );
+
+  const trackRead = useCallback(
+    (read: Promise<void>): void => {
+      void gate.run(() => read);
+    },
+    [gate]
   );
 
   const refresh = useCallback(async () => {
-    await refreshManager(manager);
-  }, [manager, refreshManager]);
+    await refreshManager(gate, manager);
+  }, [gate, manager, refreshManager]);
 
-  const identify = useCallback(
-    async (nextContext: Context, options: IdentifyOptions = {}): Promise<void> => {
+  // An explicit `{ refresh: true }` asks at once. The default refresh respects the wait after a
+  // failed load: during it, it rejects with that failure, which `onError` already had.
+  const changeContext = useCallback(
+    async (nextContext: Context | undefined, options: IdentifyOptions): Promise<void> => {
       setCurrentContext(nextContext);
-      if (options.refresh ?? true) {
-        await refreshManager(applyContextAndDefaults(resolvedClient, nextContext, stableDefaults));
+
+      if (options.refresh === undefined) {
+        await gate.ask();
+      } else if (options.refresh) {
+        await refreshManager(gate, resolvedClient.flags());
       }
     },
-    [resolvedClient, stableDefaults, refreshManager]
+    [gate, resolvedClient, refreshManager]
+  );
+
+  const identify = useCallback(
+    (nextContext: Context, options: IdentifyOptions = {}) => changeContext(nextContext, options),
+    [changeContext]
   );
 
   const clearIdentity = useCallback(
-    async (options: IdentifyOptions = {}): Promise<void> => {
-      setCurrentContext(undefined);
-      if (options.refresh ?? true) {
-        await refreshManager(applyContextAndDefaults(resolvedClient, undefined, stableDefaults));
-      }
-    },
-    [resolvedClient, stableDefaults, refreshManager]
+    (options: IdentifyOptions = {}) => changeContext(undefined, options),
+    [changeContext]
   );
 
   useEffect(() => {
@@ -275,10 +302,12 @@ export function FlagsProvider({
 
     async function prime(): Promise<void> {
       if (!preload) {
+        // A new context doesn't make up for a failed load, so its error stays
+        const { error } = gate;
         setState((current) =>
-          current.isReady && !current.isLoading && current.error === null
+          current.isReady && !current.isLoading && current.error === error
             ? current
-            : { ...current, isLoading: false, isReady: true, error: null }
+            : { ...current, isLoading: false, isReady: true, error }
         );
         return;
       }
@@ -291,11 +320,17 @@ export function FlagsProvider({
 
       try {
         await manager.all();
+        // `all()` doesn't reject when the rules can't be loaded: it serves the defaults and the
+        // SDK keeps the failure. Loading still ends, and hooks read their defaults, but the
+        // provider is not ready and carries the error, as for a preload that throws.
+        const loadError = readLoadError(manager);
+        if (loadError) {
+          gate.failed(loadError);
+        } else if (gate.error !== null) {
+          gate.succeeded();
+        }
+
         if (!isDisposed) {
-          // `all()` doesn't reject when the rules can't be loaded: it serves the defaults and the
-          // SDK keeps the failure. Loading still ends, and hooks read their defaults, but the
-          // provider is not ready and carries the error, as for a preload that throws.
-          const loadError = readLoadError(manager);
           if (loadError) {
             reportError(loadError);
             setState((current) => ({
@@ -310,8 +345,10 @@ export function FlagsProvider({
           }
         }
       } catch (error) {
+        const resolvedError = toError(error);
+        gate.failed(resolvedError);
+
         if (!isDisposed) {
-          const resolvedError = toError(error);
           reportError(resolvedError);
           setState((current) => ({
             ...current,
@@ -323,12 +360,12 @@ export function FlagsProvider({
       }
     }
 
-    void prime();
+    void gate.run(prime);
 
     return () => {
       isDisposed = true;
     };
-  }, [manager, preload, reportError]);
+  }, [gate, manager, preload, reportError]);
 
   useEffect(() => {
     if (!refreshOnForeground) {
@@ -344,13 +381,19 @@ export function FlagsProvider({
           return;
         }
 
+        // Before the throttle, which must not drop the refresh that has to follow the wait
+        if (gate.putOff()) {
+          return;
+        }
+
         const now = Date.now();
-        if (now - lastForegroundRefresh.current < minForegroundRefreshIntervalMs) {
+        const sinceLast = now - lastForegroundRefresh.current;
+        if (sinceLast >= 0 && sinceLast < minForegroundRefreshIntervalMs) {
           return;
         }
 
         lastForegroundRefresh.current = now;
-        void refresh().catch(() => undefined);
+        gate.trigger();
       });
     };
 
@@ -369,7 +412,7 @@ export function FlagsProvider({
       cancelled = true;
       subscription?.remove();
     };
-  }, [appState, minForegroundRefreshIntervalMs, refresh, refreshOnForeground]);
+  }, [appState, gate, minForegroundRefreshIntervalMs, refreshOnForeground]);
 
   useEffect(() => {
     if (!backgroundRefreshIntervalMs || backgroundRefreshIntervalMs <= 0) {
@@ -377,13 +420,13 @@ export function FlagsProvider({
     }
 
     const interval = setInterval(() => {
-      void refresh().catch(() => undefined);
+      gate.trigger();
     }, backgroundRefreshIntervalMs);
 
     return () => {
       clearInterval(interval);
     };
-  }, [backgroundRefreshIntervalMs, refresh]);
+  }, [backgroundRefreshIntervalMs, gate]);
 
   const value = useMemo(
     () => ({
@@ -399,6 +442,7 @@ export function FlagsProvider({
       identify,
       clearIdentity,
       checkLoadError,
+      trackRead,
     }),
     [
       resolvedClient,
@@ -410,6 +454,7 @@ export function FlagsProvider({
       identify,
       clearIdentity,
       checkLoadError,
+      trackRead,
     ]
   );
 

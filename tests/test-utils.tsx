@@ -11,7 +11,7 @@ export interface MockManager {
   single: ReturnType<typeof vi.fn>;
   all: ReturnType<typeof vi.fn>;
   refreshRules: ReturnType<typeof vi.fn>;
-  /** Only `@zenmanage/sdk` 5.2.0 or later has it; delete it to mock an older SDK. */
+  /** The SDK's own manager always has it. A mock without it never reports a load error. */
   getLoadError?: ReturnType<typeof vi.fn>;
 }
 
