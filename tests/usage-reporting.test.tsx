@@ -23,13 +23,18 @@ function flag(key: string, type: string, value: unknown): unknown {
 }
 
 function stubApi(): () => string[] {
+  // `mode` is 'v1' in the first rules file, 'v2' in the second, and so on.
+  let version = 0;
   const fetchMock = vi.fn(async (input: string): Promise<Response> => {
     if (input.includes('/usage')) {
       return new Response(null, { status: 204 });
     }
 
     const body = input.startsWith('https://cdn.test')
-      ? { version: '1', flags: [flag('promo', 'boolean', true), flag('mode', 'string', 'a')] }
+      ? {
+          version: '1',
+          flags: [flag('promo', 'boolean', true), flag('mode', 'string', `v${++version}`)],
+        }
       : { data: { cdn: 'https://cdn.test', path: '/rules.json' } };
 
     return new Response(JSON.stringify(body), { status: 200 });
@@ -61,6 +66,11 @@ describe('usage reports', () => {
 
     await act(() => result.current.refresh());
     await settle();
+
+    const flags = await result.current.manager.all();
+    expect(flags.find((candidate) => candidate.getKey() === 'mode')?.getTarget()).toMatchObject({
+      value: { value: { string: 'v2' } },
+    });
 
     expect(usageReports()).toEqual([]);
   });
