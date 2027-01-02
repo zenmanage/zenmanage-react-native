@@ -51,15 +51,17 @@ describe('AsyncStorageCache', () => {
     await expect(cache.get('zenmanage_rules')).resolves.toBeNull();
   });
 
-  it('clears the rules saved under the key @zenmanage/sdk 5.3.0 and later use', async () => {
+  it('clears the rules saved under the keys of every @zenmanage/sdk version', async () => {
     const storage = createStorage();
     const cache = new AsyncStorageCache({ storage, keyPrefix: 'test' });
 
+    await cache.set('zenmanage_rules_v3', 'payload with a time');
     await cache.set('zenmanage_rules_v2', 'hashed payload');
     await cache.set('zenmanage_rules', 'payload from an older version');
     await cache.set('other', 'kept');
     await cache.clear();
 
+    await expect(cache.get('zenmanage_rules_v3')).resolves.toBeNull();
     await expect(cache.get('zenmanage_rules_v2')).resolves.toBeNull();
     await expect(cache.get('zenmanage_rules')).resolves.toBeNull();
     await expect(cache.get('other')).resolves.toBe('kept');

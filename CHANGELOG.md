@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- `AsyncStorageCache.clear()` now also removes the rules that `@zenmanage/sdk` versions after 5.4.0 save under `zenmanage_rules_v3`. (ZEN-2781)
+
 ## 2.7.0
 
 ### Changed

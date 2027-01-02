@@ -8,10 +8,10 @@ interface StoredValue {
 
 const DEFAULT_KEY_PREFIX = 'zenmanage';
 
-// The keys @zenmanage/sdk saves its rules under. 5.3.0 and later use the second one, so that an
-// older SDK never reads rules that list hashed identifiers; the first is what earlier versions
-// wrote, and can still be in storage after an upgrade.
-const RULES_KEYS = ['zenmanage_rules', 'zenmanage_rules_v2'];
+// The keys @zenmanage/sdk saves its rules under. The last is for versions after 5.4.0, the second
+// for 5.3.0 to 5.4.0 and the first for those before. What an older version wrote can still be in
+// storage after an upgrade.
+const RULES_KEYS = ['zenmanage_rules', 'zenmanage_rules_v2', 'zenmanage_rules_v3'];
 
 export class AsyncStorageCache implements Cache {
   private readonly storage: AsyncStorageCacheOptions['storage'];
